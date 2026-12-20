@@ -723,7 +723,7 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.5.1",
+            version: "1.5.2",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),

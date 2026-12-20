@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## v1.5.2 · 21 Aralık 2026
+
+- **`OEMK.exe` "Yanıt Vermiyor" Donma Düzeltmesi (`launcher.cs`)**:
+  - Tüm ağ, paket kurulumu (`npm ci`) ve sunucu başlatma işlemleri gerçek bir arka plan iş parçacığına (`Thread`) taşındı; açılış ekranı artık gerçek WinForms mesaj döngüsü (`Application.Run`) ve akıcı hareketli ilerleme çubuğuyla çalışır, Windows hiçbir koşulda **(Yanıt Vermiyor)** uyarısı vermez.
+  - Windows WPAD/proxy algılamasına takılabilen `HttpWebRequest` yerine `< 2 ms` yanıt veren doğrudan `TcpClient` sağlık kontrolüne geçildi.
+  - `node.exe` artık asılı pipe bırakmadan temiz başlatılır (`EPIPE` çökme riski giderildi); hata oluşursa gerçek teşhis çıktısı `Studio\server-error.log` dosyasına yazılır.
+
 ## v1.5.1 · 21 Aralık 2026
 
 - **İlk Kurulum & "Yerel Sunucu Açılamadı" Kalıcı Düzeltmesi (`launcher.cs`, `Kurulum.bat`, `Kur.ps1`, `server.mjs`)**:

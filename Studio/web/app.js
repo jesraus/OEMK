@@ -45,14 +45,14 @@ $("help").onclick = () =>
 $("about").onclick = async () => {
   const info = await api("about").catch(() => ({
     name: "OEMK",
-    version: "1.5.1",
+    version: "1.5.2",
     license: "MIT",
     repo: "https://github.com/jesraus/OEMK",
     installDoc: "",
     sourcesDoc: "",
   }));
   dialog(
-    "OEMK " + (info.version || "1.5.1") + " · Tamamen Açık Kaynak",
+    "OEMK " + (info.version || "1.5.2") + " · Tamamen Açık Kaynak",
     "OEMK (MIT Lisansı) ücretsiz, çevrimdışı çalışan ve tamamen açık kaynaklı yerel 3D üretim atölyesidir.",
     "",
     true,

@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
-title OEMK 1.5.1 · Kurulum Sihirbazi
+title OEMK 1.5.2 · Kurulum Sihirbazi
 cd /d "%~dp0"
 echo.
 echo ============================================================
-echo   OEMK 1.5.1 · Tamamen Acik Kaynak Yerel 3D Atolye Kurulumu
+echo   OEMK 1.5.2 · Tamamen Acik Kaynak Yerel 3D Atolye Kurulumu
 echo ============================================================
 echo.
 echo  [1] Hizli Arayuz ve Paket Kurulumu (~80 MB, 30 sn)
