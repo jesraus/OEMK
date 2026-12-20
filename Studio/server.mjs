@@ -5,9 +5,10 @@ import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { projects, addProject, transfer } from "./export.mjs";
-import { rig, optimize } from "./motion.mjs";
+import { rig, optimize, extractSkeleton, inspectGlb } from "./motion.mjs";
+import { outline } from "./outline.mjs";
 process.chdir(dirname(fileURLToPath(import.meta.url)));
-const origin = "http://127.0.0.1:47638",
+const origin = "http://127.0.0.1:47639",
   token = randomBytes(28).toString("hex");
 const assets = resolve("assets"),
   blend = "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe";
@@ -85,7 +86,15 @@ function run(exe, args, cwd = process.cwd(), stage = false) {
   });
 }
 async function generate(data) {
-  const { engine, mode, source } = data;
+  const { engine, source } = data;
+  const charModes = ["original", "human", "skeleton", "both", "skin"];
+  const mode =
+    data.kind === "character" && charModes.includes(data.mode)
+      ? data.mode
+      : "static";
+  const propLock = ["left", "right"].includes(data.propLock)
+    ? data.propLock
+    : "none";
   const name =
     String(data.name || "Model")
       .normalize("NFKD")
@@ -96,8 +105,10 @@ async function generate(data) {
   fs.mkdirSync(dir);
   const glb = join(dir, "base.glb"),
     light = join(dir, "game.glb"),
-    out = join(dir, "ready.glb");
-  if (data.image) {
+    out = join(dir, "ready.glb"),
+    skelOut = join(dir, "skeleton.glb");
+  const fromImage = Boolean(data.image);
+  if (fromImage) {
     const match = data.image.match(/^data:image\/(png|jpeg);base64,/);
     if (!match) throw Error("PNG veya JPEG dosyası seç.");
     const img = join(dir, "input." + match[1]);
@@ -105,6 +116,13 @@ async function generate(data) {
       img,
       Buffer.from(data.image.slice(match[0].length), "base64"),
     );
+    if (engine === "outline") {
+      job.stage = "Dış hatlar ve iç boşluklar işleniyor";
+      await outline(img, out, data);
+      const file = id + ".glb";
+      fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
+      return { file };
+    }
     if (engine === "gpu") {
       job.stage = "TRELLIS.2 · GPU hazırlanıyor";
       await run(
@@ -150,17 +168,174 @@ async function generate(data) {
       );
     }
   } else fs.copyFileSync(model(source), glb);
-  job.stage = "Oyun için sadeleştiriliyor";
-  const budget = Number(data.budget);
-  await optimize(
-    glb,
-    light,
-    [12000, 24000, 48000, 0].includes(budget) ? budget : 24000,
-  );
+
+  const rawBudget = Number(data.budget);
+  const budget = [12000, 24000, 48000, 0].includes(rawBudget)
+    ? rawBudget
+    : 24000;
+
+  // 1. Original unmodified GLB (skip optimize completely)
+  if (mode === "original") {
+    job.stage = "Orijinal GLB değiştirilmeden kaydediliyor";
+    const origFile = id + "-Original.glb";
+    fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    return {
+      file: origFile,
+      variants: { original: origFile },
+    };
+  }
+
+  const meta =
+    data.kind === "character"
+      ? await inspectGlb(glb)
+      : { hasSkin: false, hasAnimations: false };
+  const alreadySkinned = meta.hasSkin || meta.hasAnimations;
+
+  // 2. Skeleton-only extraction (preserves existing rig/animations, or builds 5-clip skeleton with visible bone proxy)
+  if (mode === "skeleton") {
+    if (alreadySkinned) {
+      job.stage = "Mevcut iskelet ve animasyonlar çıkarılıyor";
+      const res = await extractSkeleton(glb, skelOut);
+      const skelFile = id + "-Skeleton.glb";
+      fs.copyFileSync(
+        skelOut,
+        join(assets, skelFile),
+        fs.constants.COPYFILE_EXCL,
+      );
+      return {
+        file: skelFile,
+        variants: {
+          original: fromImage ? undefined : source,
+          rigged: fromImage ? undefined : source,
+          skeleton: skelFile,
+        },
+        info:
+          "Mevcut iskelet (" +
+          res.jointCount +
+          " kemik) ve " +
+          res.clipNames.length +
+          " animasyon korundu.",
+      };
+    }
+    job.stage = "İskelet ve beş hareket hesaplanıyor";
+    const res = await extractSkeleton(glb, skelOut, { propLock });
+    if (res.skipped) {
+      const origFile = id + "-Original.glb";
+      fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+      return {
+        file: origFile,
+        variants: { original: origFile },
+        warning: res.warning,
+      };
+    }
+    const skelFile = id + "-Skeleton.glb";
+    fs.copyFileSync(
+      skelOut,
+      join(assets, skelFile),
+      fs.constants.COPYFILE_EXCL,
+    );
+    let origFile = fromImage ? undefined : source;
+    if (fromImage) {
+      origFile = id + "-Original.glb";
+      fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    }
+    return {
+      file: skelFile,
+      variants: { original: origFile, skeleton: skelFile },
+    };
+  }
+
+  // 3. Both: Original unmodified + Adapted rig + Separate Skeleton-only GLB
+  if (mode === "both") {
+    const origFile = id + "-Original.glb";
+    fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    if (alreadySkinned) {
+      job.stage = "Mevcut iskelet ve animasyonlar ayrı dosyalara çıkarılıyor";
+      const rigFile = id + ".glb";
+      const skelFile = id + "-Skeleton.glb";
+      const res = await rig(glb, out, { skeletonDst: skelOut });
+      fs.copyFileSync(out, join(assets, rigFile), fs.constants.COPYFILE_EXCL);
+      fs.copyFileSync(
+        skelOut,
+        join(assets, skelFile),
+        fs.constants.COPYFILE_EXCL,
+      );
+      return {
+        file: rigFile,
+        variants: { original: origFile, rigged: rigFile, skeleton: skelFile },
+        warning: res.warning,
+      };
+    }
+    job.stage = "Oyun için sadeleştiriliyor";
+    await optimize(glb, light, budget);
+    job.stage = "Uyarlanmış iskelet, beş hareket ve ayrı iskelet üretiliyor";
+    const res = await rig(light, out, {
+      propLock,
+      skeletonDst: skelOut,
+      keepOriginalOnUnreliable: false,
+    });
+    if (res.skipped) {
+      return {
+        file: origFile,
+        variants: { original: origFile },
+        warning: res.warning,
+      };
+    }
+    const rigFile = id + ".glb";
+    const skelFile = id + "-Skeleton.glb";
+    fs.copyFileSync(out, join(assets, rigFile), fs.constants.COPYFILE_EXCL);
+    fs.copyFileSync(
+      skelOut,
+      join(assets, skelFile),
+      fs.constants.COPYFILE_EXCL,
+    );
+    return {
+      file: rigFile,
+      variants: { original: origFile, rigged: rigFile, skeleton: skelFile },
+    };
+  }
+
+  // 4. Adapted rig + 5 clips
   if (mode === "human") {
+    if (alreadySkinned) {
+      job.stage = "Mevcut iskeletli model korunuyor";
+      const rigFile = id + ".glb";
+      fs.copyFileSync(glb, join(assets, rigFile), fs.constants.COPYFILE_EXCL);
+      return {
+        file: rigFile,
+        variants: { rigged: rigFile },
+        warning:
+          "Model zaten iskelet ve/veya animasyon içeriyor; mevcut rig bozulmadan korundu.",
+      };
+    }
+    job.stage = "Oyun için sadeleştiriliyor";
+    await optimize(glb, light, budget);
     job.stage = "İskelet ve beş hareket ekleniyor";
-    await rig(light, out);
-  } else if (mode === "skin") {
+    const res = await rig(light, out, {
+      propLock,
+      keepOriginalOnUnreliable: false,
+    });
+    const origFile = id + "-Original.glb";
+    fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    if (res.skipped) {
+      return {
+        file: origFile,
+        variants: { original: origFile },
+        warning: res.warning,
+      };
+    }
+    const rigFile = id + ".glb";
+    fs.copyFileSync(out, join(assets, rigFile), fs.constants.COPYFILE_EXCL);
+    return {
+      file: rigFile,
+      variants: { original: origFile, rigged: rigFile },
+    };
+  }
+
+  // 5. SkinTokens (preserved intact)
+  if (mode === "skin") {
+    job.stage = "Oyun için sadeleştiriliyor";
+    await optimize(glb, light, budget);
     job.stage = "SkinTokens · Kemikler tahmin ediliyor";
     const cli = "./engines/skin/runtime/bin/skintokens-cli";
     await run("wsl.exe", [
@@ -179,11 +354,20 @@ async function generate(data) {
       "--max-tokens",
       "768",
     ]);
-  } else fs.copyFileSync(light, out);
+    const file = id + ".glb";
+    const origFile = id + "-Original.glb";
+    fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
+    fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    return { file, variants: { original: origFile, rigged: file } };
+  }
+
+  // 6. Static categories (object, building, gear, accessory) — unchanged flow
+  job.stage = "Oyun için sadeleştiriliyor";
+  await optimize(glb, light, budget);
+  fs.copyFileSync(light, out);
   const file = id + ".glb";
   fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
-  if (mode !== "static") fs.copyFileSync(light, join(assets, id + "-Base.glb"));
-  return file;
+  return { file };
 }
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -207,7 +391,7 @@ const server = createServer(async (req, res) => {
   };
   try {
     if (
-      req.headers.host !== "127.0.0.1:47638" ||
+      req.headers.host !== "127.0.0.1:47639" ||
       (req.headers.origin && req.headers.origin !== origin) ||
       req.headers["sec-fetch-site"] === "cross-site"
     )
@@ -233,6 +417,9 @@ const server = createServer(async (req, res) => {
       }
       const data = JSON.parse(Buffer.concat(chunks).toString() || "{}");
       switch (route.slice(5)) {
+        case "theme":
+          fs.writeFileSync("theme.txt", data.dark ? "dark" : "light");
+          return send({ ok: true });
         case "hardware":
           if (data.refresh) scanned = scan();
           return send(await scanned);
@@ -275,7 +462,17 @@ const server = createServer(async (req, res) => {
           if (job.busy) throw Error("Mevcut üretim tamamlanana kadar bekle.");
           job = { busy: true, stage: "Hazırlanıyor", start: Date.now() };
           generate(data)
-            .then((file) => (job = { busy: false, file, start: job.start }))
+            .then(
+              (result) =>
+                (job = {
+                  busy: false,
+                  file: result.file,
+                  variants: result.variants || null,
+                  warning: result.warning || "",
+                  info: result.info || "",
+                  start: job.start,
+                }),
+            )
             .catch(
               (e) =>
                 (job = { busy: false, error: e.message, start: job.start }),
@@ -339,7 +536,7 @@ const server = createServer(async (req, res) => {
     send({ error: e.message }, 400);
   }
 });
-server.listen(47638, "127.0.0.1");
+server.listen(47639, "127.0.0.1");
 setInterval(() => {
   if (!job.busy && Date.now() - last > 180000) process.exit(0);
 }, 20000).unref();

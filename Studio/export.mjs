@@ -63,6 +63,12 @@ export function transfer(src, root) {
     dest = join(dir, basename(src, ".glb") + "-" + ++n);
   fs.mkdirSync(dest);
   const filename = basename(src);
+  const bytes = fs.readFileSync(src);
+  const meta = JSON.parse(
+    bytes.toString("utf8", 20, 20 + bytes.readUInt32LE(12)),
+  );
+  const walk = meta.animations?.some((a) => a.name === "Walk");
+  const firstClip = walk ? "Walk" : meta.animations?.[0]?.name || "";
   fs.copyFileSync(src, join(dest, filename), fs.constants.COPYFILE_EXCL);
   const jsDir = publicDir ? join(root, "src", "oemk") : dest;
   if (publicDir) {
@@ -103,6 +109,11 @@ export async function addOEMK(scene, url = ${url}) {
     code:
       "import { addOEMK } from './" +
       path.relative(root, module).replaceAll("\\", "/") +
-      "';\nconst actor = await addOEMK(scene);\nactor.play('Walk');\n// Her karede, saniye cinsinden\nactor.update(delta);",
+      "';\n" +
+      (firstClip
+        ? "const actor = await addOEMK(scene);\nactor.play(" +
+          JSON.stringify(firstClip) +
+          ");\n// Her karede, saniye cinsinden\nactor.update(delta);"
+        : "const { model } = await addOEMK(scene);\nmodel.position.set(0, 0, 0);"),
   };
 }

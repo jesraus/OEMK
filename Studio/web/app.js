@@ -39,10 +39,7 @@ $("copy").onclick = async () => {
 $("help").onclick = () =>
   dialog(
     "OEMK nasıl kullanılır?",
-    "1. Arka planı sade, tek karakterli bir görsel seç. İnsansı karakter için baş, kollar ve ayaklar tam görünmeli.\\n\\n2. TripoSR hızlı taslak, TRELLIS.2 dokulu model üretir. Hazır hareketler için İnsansı seç. SkinTokens deneysel iskelet kurar, hazır yürüyüş içermez ve UV dokularını korumayabilir. Orijinal model runs içinde saklanır.\\n\\n3. Ürettikten sonra hareketleri ve tel kafesi incele. Fareyle döndür, tekerlekle yaklaş. İskeleti düzeltmek için Blender’da aç.\\n\\n4. Three.js projesinin ana klasörünü bir kez ekle. Aktar düğmesi GLB ve yükleyici modülünü kopyalar. Oyunun sahnesinde görünmesi için verilen kodu sahnene bağla. İlk deneme için Deneme sahnesini kullan.\\n\\nTüm üretimler bilgisayarında kalır.".replaceAll(
-      "\\n",
-      "\n",
-    ),
+    "1. Genel nesne, ev, ekipman veya aksesuar için tek bir görsel seç. İşlemcide TripoSR, ekran kartında TRELLIS.2 çalışır. Fotoğrafta görünmeyen yüzeyler tahmin edilir.\n\n2. Logo veya harfte dış hatlardan kalınlık verilir. Şeffaf PNG en güvenilir girdidir. Yazıyı doğrudan yazabilir veya görsel yükleyebilirsin. SVG önce piksellere çevrilir.\n\n3. Karakterde kolları açık tam boy bir görsel veya mevcut GLB seç. Çıktı olarak yalnızca Orijinal (değiştirmeden), Uyarlanmış rig + 5 hareket, Sadece iskelet (ayrı GLB), Tümü (ayrı dosyalar) veya SkinTokens seçebilirsin. Elde silah/asa varsa sol veya sağ el kilidini aç.\n\n4. Önizleme anahtarıyla Orijinal, Uyarlanmış ve İskelet arasında geç; PNG kaydet ile mevcut açının görüntüsünü al. Aktif modeli GLB, Blender veya Three.js projesine aktar.",
   );
 let toastId;
 function toast(text) {
@@ -51,6 +48,9 @@ function toast(text) {
   clearTimeout(toastId);
   toastId = setTimeout(() => ($("toast").hidden = true), 3300);
 }
+let custom = null,
+  typed = false;
+let scanning=true;
 let machine = {},
   state = {},
   sharp = 0;
@@ -81,14 +81,15 @@ function info() {
           hw.vram +
           " GB",
       ].join("    /    ")
-    : "Donanım bilgisi alınamadı · Tekrar tara";
-  $("rating").textContent =
-    "Kaynak netliği %" +
-    sharp +
-    "   ·   " +
-    ($("engine").value === "base"
-      ? "Yerel GLB"
-      : "Uyum " + fit($("engine").value === "gpu" ? 1 : 0));
+    : scanning?"Donanım taranıyor…":"Donanım bilgisi alınamadı · Tekrar tara";
+  $("rating").textContent = flat()
+    ? "Kontur · CPU · " + (typed ? "Doğrudan yazı" : "Görselden şekil")
+    : "Kaynak netliği %" +
+      sharp +
+      "   ·   " +
+      ($("engine").value === "base"
+        ? "Yerel GLB"
+        : "Uyum " + fit($("engine").value === "gpu" ? 1 : 0));
 }
 function measure() {
   const img = $("preview"),
@@ -123,6 +124,7 @@ $("preview").onload = measure;
 if ($("preview").complete) measure();
 async function hardware(refresh = false) {
   machine = await api("hardware", { refresh });
+  scanning=false;
   info();
 }
 $("machine").onclick = async () => {
@@ -147,9 +149,11 @@ $("machine").onclick = async () => {
 function compare() {
   dialog(
     "Motorları karşılaştır",
-    "Kaynak görsel netlik puanı  %" +
-      sharp +
-      "  ·  Sonuç kalitesi ancak üretimden sonra görülebilir.",
+    flat()
+      ? "Kontur, harfleri ve logo sınırlarını izler. Bu modda fotoğraf netliği puanlanmaz."
+      : "Kaynak görsel netlik puanı  %" +
+          sharp +
+          "  ·  Sonuç kalitesi ancak üretimden sonra görülebilir.",
     "",
     true,
   );
@@ -176,6 +180,10 @@ function compare() {
   }
   row(
     "Atlas örneği • Ryzen 9 8940HX ve RTX 5060 Laptop üzerinde ham üretim süreleri ve sadeleştirilmiş sonuçlar.",
+  );
+  row("Logo ve harf · CPU kontur motoru", "h3");
+  row(
+    "Düz görsele kalınlık verir. Geometri ve iç boşluklar görselin maskesinden çıkarılır. Model ağırlığı gerektirmez.",
   );
   const list = [
     [
@@ -211,6 +219,8 @@ function compare() {
     b.disabled = !ok;
     b.textContent = ok ? "Seç" : "Eksik";
     b.onclick = () => {
+      if (i >= 2) chooseKind("character");
+      else if (flat()) chooseKind("object");
       $(i < 2 ? "engine" : "mode").value = val;
       settings();
       $("dialog").close();
@@ -228,22 +238,120 @@ function compare() {
   );
 }
 $("compare").onclick = compare;
+
+function flat() {
+  return ["logo", "text"].includes($("kind").value);
+}
+function drawText() {
+  const word = $("words").value.trim() || "OEMK",
+    canvas = document.createElement("canvas"),
+    ctx = canvas.getContext("2d");
+  const face = '900 420px "' + $("font").value + '"';
+  ctx.font = face;
+  const m = ctx.measureText(word);
+  const width = Math.ceil(
+    Math.max(m.width, m.actualBoundingBoxRight) +
+      Math.max(0, m.actualBoundingBoxLeft) +
+      70,
+  );
+  const scale = Math.min(1, 1536 / width);
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(
+    (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent + 70) * scale,
+  );
+  ctx.scale(scale, scale);
+  ctx.fillStyle = $("ink").value;
+  ctx.font = face;
+  ctx.fillText(
+    word,
+    35 + Math.max(0, m.actualBoundingBoxLeft),
+    35 + m.actualBoundingBoxAscent,
+  );
+  $("preview").src = canvas.toDataURL();
+  $("name").value = word;
+  $("example").textContent = "Yazı önizlemesi";
+  typed = true;
+  $("maskLabel").hidden = true;
+}
+for (const key of ["words", "font", "ink"]) $(key).oninput = drawText;
+$("drawText").onclick = drawText;
+$("depth").oninput = () => ($("amount").textContent = "%" + $("depth").value);
+function chooseKind(k) {
+  $("kind").value = k;
+  typed = false;
+  if (k === "text") {
+    drawText();
+    if (state.files?.includes("Yazi.glb")) load("Yazi.glb");
+  } else if (custom) {
+    $("preview").src = custom.src;
+    $("name").value = custom.name;
+    $("example").textContent = custom.name.slice(0, 24);
+  } else {
+    const [src, title, file] =
+      k === "character"
+        ? ["/assets/Atlas.png", "Atlas", "Atlas.glb"]
+        : k === "logo"
+          ? ["/OEMK.png", "OEMK", "OEMK.glb"]
+          : ["/assets/Ev.png", "Ev", "Ev.glb"];
+    $("preview").src = src;
+    $("name").value = title;
+    $("example").textContent = "Örnek · " + title;
+    if (state.files?.includes(file) && selected !== file) load(file);
+  }
+  if (
+    k === "character" &&
+    !["both", "human", "skeleton", "original", "skin"].includes($("mode").value)
+  )
+    $("mode").value = "both";
+  $("budget").value =
+    { gear: 24000, accessory: 12000, building: 48000 }[k] || 24000;
+  settings();
+}
+$("kind").onchange = () => chooseKind($("kind").value);
 function settings() {
-  let gpu = $("engine").value === "gpu",
-    skin = $("mode").value === "skin";
-  $("qualityLabel").hidden = $("engine").value !== "cpu";
-  $("hint").textContent = skin
-    ? "Deneysel iskelet. Hazır klip yok. UV dokuları kaybolabilir."
-    : $("mode").value === "human"
-      ? "Önden, ayakta ve kolları açık karakterler için."
-      : "Aksesuar, yapı ve diğer sabit nesneler için.";
-  if (gpu)
-    $("hint").textContent = "GPU · 512 / 1K doku. " + $("hint").textContent;
-  $("make").textContent =
-    $("engine").value === "base" ? "Açık modeli işle" : "✦  Model üret";
+  const k = $("kind").value;
+  const m = $("mode").value;
+  const isChar = k === "character";
+  $("textControls").hidden = k !== "text";
+  $("flatSettings").hidden = !flat();
+  $("maskLabel").hidden = typed;
+  $("engineLabel").hidden = flat();
+  $("budgetLabel").hidden =
+    flat() || (isChar && ["original", "skeleton"].includes(m));
+  $("qualityLabel").hidden = flat() || $("engine").value !== "cpu";
+  $("charSettings").hidden = !isChar;
+  $("propLockLabel").hidden =
+    !isChar || !["both", "human", "skeleton"].includes(m);
+  const charDescriptions = {
+    both: "Orijinal ham GLB, uyarlanmış 5 hareketli rig ve ayrı iskelet GLB birlikte üretilir; önizlemeden tek tıkla geçiş yapılır.",
+    human:
+      "Gövde ekseni ve eklemler ayrı hesaplanır; poz açısı telafisiyle 5 hareket eklenir. Güvenilir olmayan pozda orijinal korunur.",
+    skeleton:
+      "Gerçek kemik hiyerarşisi ve 5 hareket ayrı GLB olarak çıkarılır. Mevcut iskeletli GLB’de orijinal rig ve animasyonlar korunur.",
+    original:
+      "Model sadeleştirme (optimize) ve rig uygulanmadan ham orijinal GLB olarak kaydedilir.",
+    skin: "Deneysel otomatik iskelet. Hazır hareket yok, UV dokuları kaybolabilir.",
+  };
+  const descriptions = {
+    object: "Nesneyi tek başına, sade bir fonda göster.",
+    building:
+      "Çatı ve iki cepheyi gösteren hafif üst açı kullan. İç mekân tahmin edilmez.",
+    gear: "Ekipmanın tamamı kadrajda olsun. Sap ve uçları görünür tut.",
+    accessory: "Küçük parçalar için yakın çekim ve zıt renkli fon kullan.",
+    logo: "CPU ile kontura kalınlık verilir. Şeffaf PNG veya düz zemin önerilir.",
+    text: "Yaz veya harf görseli yükle. Kalınlık uzun kenara göre belirlenir.",
+    character: charDescriptions[m] || charDescriptions.both,
+  };
+  $("hint").textContent = descriptions[k];
+  $("make").textContent = flat()
+    ? "✦  Kalınlık ver ve üret"
+    : $("engine").value === "base"
+      ? "Açık modeli işle"
+      : "✦  Model üret";
   info();
 }
-$("engine").onchange = $("mode").onchange = settings;
+$("engine").onchange = $("mode").onchange = $("propLock").onchange = settings;
+
 function read(blob) {
   return new Promise((yes, no) => {
     let r = new FileReader();
@@ -254,15 +362,38 @@ function read(blob) {
 }
 async function upload(f) {
   if (!f) return;
-  if (!["image/jpeg", "image/png"].includes(f.type) || f.size > 16 * 1024 ** 2)
+
+  if (
+    !["image/jpeg", "image/png", "image/svg+xml", "image/webp"].includes(
+      f.type,
+    ) ||
+    f.size > 16 * 1024 ** 2
+  )
     return dialog(
       "Görsel seç",
-      "En fazla 16 MB boyutunda bir PNG veya JPG seç.",
+      "En fazla 16 MB boyutunda PNG, JPG, WebP veya SVG seç.",
     );
-  const src = await read(f),
-    test = new Image();
+  let src = await read(f);
+  const test = new Image();
   test.src = src;
   await test.decode();
+  if (!test.naturalWidth || test.naturalWidth * test.naturalHeight > 32000000)
+    throw Error("32 megapikselden küçük bir görsel kullan.");
+  if (f.type === "image/svg+xml" || f.type === "image/webp") {
+    const c = document.createElement("canvas"),
+      ratio = Math.min(
+        f.type === "image/svg+xml" ? 20 : 1,
+        1536 / Math.max(test.naturalWidth, test.naturalHeight),
+      );
+    c.width = Math.max(1, Math.round(test.naturalWidth * ratio));
+    c.height = Math.max(1, Math.round(test.naturalHeight * ratio));
+    c.getContext("2d").drawImage(test, 0, 0, c.width, c.height);
+    src = c.toDataURL();
+    if (f.type === "image/svg+xml" && !flat()) $("kind").value = "logo";
+  }
+  typed = false;
+  custom = { src, name: f.name.replace(/\.[^.]+$/, "").slice(0, 36) };
+
   $("preview").src = src;
   $("label").textContent = "Görseli değiştir";
   $("example").textContent = f.name.slice(0, 22);
@@ -277,7 +408,11 @@ $("drop").ondrop = (e) => {
   upload(e.dataTransfer.files[0]);
 };
 const view = $("view"),
-  renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
+  renderer = new T.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    preserveDrawingBuffer: true,
+  });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.8));
 view.prepend(renderer.domElement);
 const world = new T.Scene(),
@@ -330,7 +465,11 @@ let current,
   clips = [],
   playing = true,
   loadId = 0,
-  selected = "";
+  selected = "",
+  currentHasBones = false,
+  currentIsSkeletonOnly = false,
+  bonesOnlyPreview = false;
+const variantGroups = {};
 const tr = {
   Idle: "Bekle",
   Walk: "Yürü",
@@ -338,9 +477,41 @@ const tr = {
   Wave: "Selamla",
   Attack: "Saldır",
 };
+
+function applyTheme(dark) {
+  document.documentElement.classList.toggle("dark", dark);
+  $("theme").textContent = dark ? "☀ Açık mod" : "☾ Karanlık mod";
+  $("theme").setAttribute("aria-pressed", String(dark));
+  grid.material.opacity = dark ? 0.14 : 0.22;
+}
+applyTheme(localStorage.getItem("theme") === "dark");
+$("theme").onclick = async () => {
+  const dark = !document.documentElement.classList.contains("dark");
+  applyTheme(dark);
+  localStorage.setItem("theme", dark ? "dark" : "light");
+  await api("theme", { dark });
+};
+let centre = 0.87,
+  deepObject = false;
+$("views").onclick = (e) => {
+  const side = e.target.dataset.side;
+  if (!side) return;
+  if (controls.autoRotate) $("spin").click();
+  if (side === "angle") return reset();
+  controls.target.set(0, centre, 0);
+  const [x, y, z] = {
+    front: [0, 0, 4.45],
+    side: [4.45, 0, 0],
+    back: [0, 0, -4.45],
+    top: [0, 4.45, 0.0001],
+  }[side];
+  cam.position.set(x, y + centre, z);
+  controls.update();
+};
 function reset() {
-  controls.target.set(0, 0.87, 0);
-  cam.position.set(0.62, 1.28, 4.42);
+  controls.target.set(0, centre, 0);
+  if (deepObject) cam.position.set(2.1, centre + 1.15, 4.85);
+  else cam.position.set(0.62, centre + 0.41, 4.42);
   controls.update();
 }
 $("reset").onclick = reset;
@@ -363,8 +534,165 @@ $("spin").onclick = () =>
 $("wire").onclick = () => {
   const on = $("wire").classList.toggle("on");
   current?.traverse((n) => {
-    if (n.isMesh) n.material.wireframe = on;
+    if (n.isMesh && n.material) {
+      const mats = Array.isArray(n.material) ? n.material : [n.material];
+      for (const m of mats) m.wireframe = on;
+    }
   });
+};
+$("snap").onclick = () => {
+  renderer.render(world, cam);
+  const srcCanvas = renderer.domElement;
+  const out = document.createElement("canvas");
+  out.width = srcCanvas.width;
+  out.height = srcCanvas.height;
+  const ctx = out.getContext("2d");
+  const dark = document.documentElement.classList.contains("dark");
+  const grad = ctx.createRadialGradient(
+    out.width * 0.55,
+    out.height * 0.46,
+    0,
+    out.width * 0.55,
+    out.height * 0.46,
+    Math.max(out.width, out.height) * 0.72,
+  );
+  if (dark) {
+    grad.addColorStop(0, "#25353f");
+    grad.addColorStop(0.48, "#141c24");
+    grad.addColorStop(1, "#06090d");
+  } else {
+    grad.addColorStop(0, "#ffffff");
+    grad.addColorStop(0.42, "#e1faff");
+    grad.addColorStop(1, "#a5d9ff");
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(srcCanvas, 0, 0);
+  const a = document.createElement("a");
+  a.href = out.toDataURL("image/png");
+  a.download =
+    (selected ? selected.replace(/\.glb$/i, "") : "OEMK") + "-onizleme.png";
+  a.click();
+  toast("PNG görüntüsü kaydedildi");
+};
+function resolveVariants(name) {
+  const files = state.files || [];
+  const stem = name.replace(/-(Original|Base|Skeleton)\.glb$/i, "").replace(/\.glb$/i, "");
+  const inferred = {};
+  if (files.includes(stem + "-Original.glb"))
+    inferred.original = stem + "-Original.glb";
+  else if (files.includes(stem + "-Base.glb"))
+    inferred.original = stem + "-Base.glb";
+  if (files.includes(stem + ".glb")) inferred.rigged = stem + ".glb";
+  if (files.includes(stem + "-Skeleton.glb"))
+    inferred.skeleton = stem + "-Skeleton.glb";
+  const saved = variantGroups[name] || {};
+  const merged = {
+    original:
+      saved.original && files.includes(saved.original)
+        ? saved.original
+        : inferred.original,
+    rigged:
+      saved.rigged && files.includes(saved.rigged)
+        ? saved.rigged
+        : inferred.rigged,
+    skeleton:
+      saved.skeleton && files.includes(saved.skeleton)
+        ? saved.skeleton
+        : inferred.skeleton,
+  };
+  return merged;
+}
+function applyBonesOnlyPreview(on) {
+  bonesOnlyPreview = on && currentHasBones && !currentIsSkeletonOnly;
+  if (current && !currentIsSkeletonOnly) {
+    current.traverse((o) => {
+      if (o.isMesh && !o.userData?.skeletonOnly) o.visible = !bonesOnlyPreview;
+    });
+  }
+  if (helper) {
+    helper.visible = bonesOnlyPreview || currentIsSkeletonOnly;
+    toggle("bone", helper.visible);
+  }
+  updateVariantUI(selected);
+}
+function updateVariantUI(name) {
+  const group = resolveVariants(name);
+  const hasSeparate =
+    Boolean(group.original) +
+      Boolean(group.rigged) +
+      Boolean(group.skeleton) >=
+    2;
+  const showBar = hasSeparate || currentHasBones || currentIsSkeletonOnly;
+  $("variants").hidden = !showBar;
+  if (showBar) {
+    const btns = [...$("variants").querySelectorAll("button")];
+    for (const b of btns) {
+      const v = b.dataset.variant;
+      let enabled = Boolean(group[v]);
+      if (v === "skeleton" && !enabled && currentHasBones) enabled = true;
+      if (v === "rigged" && !enabled && currentHasBones && !currentIsSkeletonOnly)
+        enabled = true;
+      b.disabled = !enabled;
+      const active =
+        (v === "original" && !bonesOnlyPreview && name === group.original) ||
+        (v === "rigged" &&
+          !bonesOnlyPreview &&
+          !currentIsSkeletonOnly &&
+          (name === group.rigged || (!group.rigged && currentHasBones))) ||
+        (v === "skeleton" &&
+          (bonesOnlyPreview ||
+            currentIsSkeletonOnly ||
+            name === group.skeleton));
+      b.classList.toggle("on", active);
+    }
+  }
+  const tag = $("variantTag");
+  if (currentIsSkeletonOnly || name.endsWith("-Skeleton.glb")) {
+    tag.textContent = "Aktif çıktı · Sadece İskelet (ayrı GLB)";
+    tag.hidden = false;
+  } else if (name.endsWith("-Original.glb") || name.endsWith("-Base.glb")) {
+    tag.textContent = "Aktif çıktı · Orijinal (değiştirilmemiş GLB)";
+    tag.hidden = false;
+  } else if (bonesOnlyPreview) {
+    tag.textContent = "Önizleme · Kemik görünümü (rigli GLB)";
+    tag.hidden = false;
+  } else if (currentHasBones) {
+    tag.textContent = "Aktif çıktı · Uyarlanmış Rig + Hareket";
+    tag.hidden = false;
+  } else {
+    tag.hidden = true;
+  }
+}
+$("variants").onclick = async (e) => {
+  const v = e.target.dataset?.variant;
+  if (!v) return;
+  const group = resolveVariants(selected);
+  if (v === "skeleton") {
+    if (group.skeleton && group.skeleton !== selected) {
+      await load(group.skeleton);
+    } else if (group.skeleton === selected) {
+      if (helper) {
+        helper.visible = true;
+        toggle("bone", true);
+      }
+      updateVariantUI(selected);
+    } else if (currentHasBones) {
+      applyBonesOnlyPreview(true);
+    }
+    return;
+  }
+  if (v === "rigged") {
+    if (group.rigged && group.rigged !== selected) {
+      await load(group.rigged);
+    } else if (bonesOnlyPreview) {
+      applyBonesOnlyPreview(false);
+    }
+    return;
+  }
+  if (v === "original" && group.original && group.original !== selected) {
+    await load(group.original);
+  }
 };
 function pause(v) {
   playing = !v;
@@ -400,6 +728,10 @@ function play(i) {
   [...$("clips").children].forEach((b, k) => b.classList.toggle("on", k === i));
 }
 const labels = {
+  "Ev.glb": "Sahil evi · TRELLIS.2",
+  "OEMK.glb": "OEMK · Logo",
+  "Yazi.glb": "OEMK · Harfler",
+  "Atlas-Mobile.glb": "Atlas · Mobil",
   "Atlas-Pro.glb": "Atlas · TRELLIS.2",
   "Atlas.glb": "Atlas · TripoSR",
   "Atlas-SkinTokens.glb": "Atlas · SkinTokens",
@@ -421,9 +753,16 @@ async function load(name) {
     current.traverse((o) => {
       if (o.isMesh) {
         o.geometry.dispose();
-        for (const m of Object.values(o.material))
-          if (m?.isTexture) m.dispose();
-        o.material.dispose();
+        const mats = Array.isArray(o.material)
+          ? o.material
+          : o.material
+            ? [o.material]
+            : [];
+        for (const mat of mats) {
+          for (const m of Object.values(mat))
+            if (m?.isTexture) m.dispose();
+          mat.dispose();
+        }
       }
     });
   }
@@ -433,36 +772,65 @@ async function load(name) {
     helper = null;
   }
   selected = name;
+  bonesOnlyPreview = false;
   current = new T.Group();
   current.add(res.scene);
-  const bounds = new T.Box3().setFromObject(current, true),
-    size = bounds.getSize(new T.Vector3()),
-    mid = bounds.getCenter(new T.Vector3()),
-    scale = 1.72 / Math.max(size.y, size.x * 0.96, size.z * 0.82);
+  current.updateMatrixWorld(true);
+  const bounds = new T.Box3().setFromObject(current, true);
+  if (bounds.isEmpty()) {
+    const tmp = new T.Vector3();
+    current.traverse((o) => {
+      if (o !== current && o !== res.scene) {
+        o.getWorldPosition(tmp);
+        bounds.expandByPoint(tmp);
+      }
+    });
+  }
+  const size = bounds.isEmpty()
+      ? new T.Vector3(1, 1.72, 1)
+      : bounds.getSize(new T.Vector3()),
+    mid = bounds.isEmpty()
+      ? new T.Vector3(0, 0.86, 0)
+      : bounds.getCenter(new T.Vector3()),
+    denom = Math.max(size.y, size.x * 0.96, size.z * 0.82),
+    scale = denom > 1e-4 ? 1.72 / denom : 1;
   current.scale.setScalar(scale);
-  current.position.set(-mid.x * scale, -bounds.min.y * scale, -mid.z * scale);
+  current.position.set(
+    -mid.x * scale,
+    -(bounds.isEmpty() ? 0 : bounds.min.y) * scale,
+    -mid.z * scale,
+  );
   world.add(current);
   current.updateMatrixWorld(true);
   let faces = 0,
-    bones = new Set();
+    bones = new Set(),
+    hasProxyMeta = Boolean(res.scene.userData?.skeletonOnly);
   current.traverse((o) => {
+    if (o.userData?.skeletonOnly) hasProxyMeta = true;
     if (o.isMesh) {
       faces +=
         (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
       if (o.isSkinnedMesh) o.skeleton.bones.forEach((b) => bones.add(b));
     }
+    if (o.isBone) bones.add(o);
   });
+  currentHasBones = bones.size > 0;
+  currentIsSkeletonOnly = hasProxyMeta || name.endsWith("-Skeleton.glb");
   if (bones.size) {
     helper = new T.SkeletonHelper(current);
     helper.material.depthTest = false;
     helper.material.transparent = true;
     helper.renderOrder = 100;
-    helper.visible = false;
+    helper.visible = currentIsSkeletonOnly;
     world.add(helper);
   }
   toggle("wire", false);
-  toggle("bone", false);
-  $("bone").disabled = !bones.size;
+  toggle("bone", currentIsSkeletonOnly && Boolean(helper));
+
+  $("bone").disabled = $("bone").hidden = !bones.size;
+  centre = Math.max(0.18, size.y * scale * 0.51);
+  deepObject = !bones.size && size.z > size.y * 0.46 && size.z > size.x * 0.33;
+
   reset();
   mixer = new T.AnimationMixer(current);
   action = null;
@@ -482,19 +850,54 @@ async function load(name) {
       ? "İskelet hazır · Hareket eklenmedi"
       : "Sabit model";
   else play(0);
-  $("title").textContent = labels[name] || name.split("-")[0];
-  $("faces").textContent = faces.toLocaleString("tr");
-  $("bones").textContent = bones.size;
-  $("anims").textContent = clips.length;
+  $("title").textContent = labels[name] || name.replace(/\.glb$/i, "");
+  $("faces").textContent = Math.round(faces).toLocaleString("tr");
+
+  const still = !bones.size && !clips.length;
+  $("inspectTitle").textContent = currentIsSkeletonOnly
+    ? clips.length
+      ? "İskelet ve hareketler"
+      : "İskeleti incele"
+    : still
+      ? "Modeli incele"
+      : clips.length
+        ? "Hareketi dene"
+        : "İskeleti incele";
+  $("views").hidden = false;
+  document.querySelector(".strip").hidden = document.querySelector(
+    ".time",
+  ).hidden = !clips.length;
+  const extras = res.scene.children[0]?.userData || {};
+  $("statA").textContent = still ? "Parça" : "Kemik";
+  $("statB").textContent = still
+    ? extras.depth
+      ? "Kalınlık"
+      : "Doku"
+    : "Animasyon";
+  let count = 0;
+  current.traverse((o) => {
+    if (o.isMesh) count++;
+  });
+  $("bones").textContent = still ? extras.parts || count : bones.size;
+  $("anims").textContent = still
+    ? extras.depth
+      ? "%" + extras.depth
+      : res.parser.json.textures?.length || 0
+    : clips.length;
+
   $("size").textContent = (buf.byteLength / 1e6).toFixed(2) + " MB";
   $("download").href = url;
   $("download").download = name;
   $("export").disabled = false;
+  updateVariantUI(name);
 }
 $("library").onchange = () => load($("library").value);
 function target() {
   const p = state.projects.find((v) => v.root === $("projects").value);
-  $("dir").textContent = p?.dir || "";
+  $("dir").textContent = p
+    ? (p.publicDir ? "public/" : "") + "assets/models/OEMK/"
+    : "";
+  $("dir").title = p?.dir || "";
 }
 $("projects").onchange = () => {
   localStorage.setItem("project", $("projects").value);
@@ -534,7 +937,10 @@ $("export").onclick = async () => {
       r.path +
       "\n\nYükleyici\n" +
       r.module +
-      "\n\nİçe aktarma yolunu oyun dosyana göre düzenle. update çağrısını çizim döngüne koy.",
+      "\n\nİçe aktarma yolunu oyun dosyana göre düzenle." +
+      (r.code.includes("actor.update")
+        ? " update çağrısını çizim döngüne koy."
+        : ""),
     r.code,
   );
 };
@@ -565,10 +971,22 @@ async function follow() {
         j = s.job;
       if (!j.busy) {
         if (j.error) throw Error(j.error);
+        if (j.variants) {
+          for (const f of Object.values(j.variants)) {
+            if (f) variantGroups[f] = j.variants;
+          }
+        }
         sync(s);
         if (j.file) {
           await load(j.file);
-          toast("Model hazır");
+          if (j.warning) {
+            $("warning").textContent = j.warning;
+            $("warning").hidden = false;
+            dialog("Karakter uyarısı", j.warning);
+          } else {
+            $("warning").hidden = true;
+            toast(j.info || "Model hazır");
+          }
         }
         return;
       }
@@ -582,7 +1000,8 @@ async function follow() {
   }
 }
 $("make").onclick = async () => {
-  const engine = $("engine").value;
+  $("warning").hidden = true;
+  const engine = flat() ? "outline" : $("engine").value;
   let image;
   if (engine !== "base") {
     image = $("preview").src;
@@ -593,7 +1012,12 @@ $("make").onclick = async () => {
     engine,
     source: selected,
     image,
-    mode: $("mode").value,
+    kind: $("kind").value,
+    depth: +$("depth").value,
+    edge: $("edge").value,
+    mask: typed ? "alpha" : $("mask").value,
+    mode: $("kind").value === "character" ? $("mode").value : "static",
+    propLock: $("kind").value === "character" ? $("propLock").value : "none",
     budget: $("budget").value,
     name: $("name").value,
     high: $("quality").value === "high",
@@ -607,8 +1031,9 @@ $("quit").onclick = async () => {
   document.body.textContent = "OEMK kapatıldı. Pencereyi kapatabilirsin.";
   window.close();
 };
-hardware(true);
+hardware();
 sync(await api("state"));
-await load(state.files.includes("Atlas.glb") ? "Atlas.glb" : state.files[0]);
+settings();
+await load(state.files.includes("Ev.glb") ? "Ev.glb" : state.files[0]);
 if (state.job.busy) follow();
 const heartbeat = setInterval(() => api("state").catch(() => {}), 45000);

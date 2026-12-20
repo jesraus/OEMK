@@ -18,3 +18,8 @@ Studio/assets/*
 *.log
 *.zip
 !Studio/assets/Atlas-Mobile.glb
+!Studio/assets/Ev.png
+!Studio/assets/Ev.glb
+!Studio/assets/Yazi.glb
+!Studio/assets/OEMK.glb
+Studio/theme.txt

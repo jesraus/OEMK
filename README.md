@@ -1,42 +1,130 @@
-# OEMK · 3D Atölye
+<p align="center"><img src="Studio/web/OEMK.png" width="104" alt="OEMK"></p>
 
-**OEMK.exe** ile başlat. Program, yanındaki **Studio** klasöründen çalışır. Kurulumu tamamlanmış bilgisayarda tekrar indirme gerekmez. Windows yerel sunucusu yalnızca 127.0.0.1:47638 adresini dinler. Çıkış düğmesi sunucuyu kapatır.
+# OEMK · Yerel 3B atölye
 
-## İlk model
+Tek bir görselden oyun nesnesi üret, karakteri hareket ettir veya logonu hacimli bir modele dönüştür. Modeli aynı pencerede incele ve Blender ya da Three.js projen için dışa aktar.
 
-1. PNG veya JPG seç. Örnek Atlas robotu hazır gelir. Karakteri önden, tam boy ve kolları gövdesinden ayrı göster.
-2. TripoSR işlemcide, TRELLIS.2 ekran kartında çalışır. Modelleri karşılaştır düğmesi örnek sonuçları, kaynak netliğini ve sistem uyumunu gösterir.
-3. İnsansı seçeneği 19 kemikli OEMK şablonunu ve beş temel hareketi ekler. SkinTokens farklı gövdelere iskelet ve ağırlık tahmin eder. Hazır hareket eklemez, doku atlasını kaybedebilir. Yüksek detaylı asıl dosyayı Studio/runs altında sakla.
-4. Model arşivinden istediğin sürümü seç. Fareyle döndür, tekerlekle yakınlaş, hareketi kontrol et. Blender’da aç düğmesi Rigger’ı o oturumda yükler. Blender dosyası düğmesi düzenlenebilir .blend oluşturur.
-5. Proje klasörü ekle ile oyunun ana klasörünü bir kez seç. Projeye aktar, GLB ve yükleme modülünü ekler. Kaynak kodunu değiştirmez. Aynı ad daha önce varsa yeni klasör açar.
+**[Windows paketini indir](https://github.com/jesraus/OEMK/releases/latest) · [Kurulum](#kurulum) · [Karakter ve animasyon](#karakter-ve-animasyon) · [Three.js](#threejs) · [Sorun giderme](#sorun-giderme) · [Sürüm notları](CHANGELOG.md)**
 
-![TripoSR örneği](Studio/web/cpu.png)
-![TRELLIS.2 örneği](Studio/web/gpu.png)
+Local image-to-3D toolkit for Windows. Generate assets on CPU or NVIDIA GPU, extrude logos and text, extract or adapt character skeletons with pose compensation, preview animations, and export GLB files for Three.js or Blender. The interface is in Turkish. Download the latest Windows ZIP, extract it, then run `pwsh -File ./Kur.ps1 -SkipGPU -SkipSkin` to install the CPU edition.
 
-## Three.js
+![OEMK karanlık temada gerçek TRELLIS.2 ev modeli](docs/ev.png)
 
-Klasik web projesinde dosyalar assets/models/OEMK altında bulunur. public klasörü olan projelerde GLB public/assets/models/OEMK altına, modül src/oemk altına yazılır. Three.js ve three/addons/ çözümlemesi gerekir. Arayüzün verdiği modül yolunu uygulamadaki dosyana göre ayarla. Alt dizinde yayınlıyorsan addOEMK fonksiyonuna ikinci parametre olarak GLB adresini verebilirsin.
+## Hangi aracı seçmeliyim?
 
-```js
-import { addOEMK } from './assets/models/OEMK/Atlas/Atlas.mjs';
-const actor = await addOEMK(scene);
-actor.play('Walk');
-// Mevcut çizim döngünde her karede çağır. delta saniye cinsinden.
-actor.update(delta);
-```
+| Girdi | Önerilen yol | Ne beklemelisin? |
+|---|---|---|
+| Genel nesne | TripoSR ile hızlı deneme | Tek görselden tahmin edilen renkli yüzey |
+| Ev ve yapı | TRELLIS.2 ile çatı ve iki cephenin göründüğü bir açı | Dış cephe modeli. Mimari plan veya iç mekân oluşturmaz. |
+| Ekipman | Arka planı sadeleştir, nesnenin tamamını göster | Örneğin ayrı bir kılıç veya çanta. Bağlantı noktasını oyunda seç. |
+| Aksesuar | Ürünü yakın çek, silueti kesme | Oyun kopyası için düşük üçgen hedefi |
+| Logo ve amblem | Şeffaf PNG veya SVG ile dış hat çıkarma | Dokulu ön ve arka yüz, renkli kenar, iç boşluklar |
+| Harf ve yazı | Metin gir veya görsel yükle | Yazı tipi, renk ve kalınlık ayarlı kabartma |
+| Karakter ve canlı | Önden, tam boy, ayrık uzuvlar veya mevcut GLB | Orijinal, uyarlanmış rig + 5 hareket, sadece iskelet, tümü veya SkinTokens |
 
-Mevcut oyunda aktarılan modeli nereye koyacağını sahne kodu belirler. Aktarım işlemi oyunu kendiliğinden başlatmaz. Hareket adları Idle, Walk, Run, Wave ve Attack. Kemikler yaklaşık yerleşir. Birleşen kollar, üst üste binen bacaklar ve farklı vücut oranları Blender’da düzeltme gerektirebilir.
+**Hızlı başlangıç** — Sol panelden türü seç, görselini ekle ve üretim motorunu belirle. Üretimin ardından sürümü sağdaki arşivden seç. Modeli fareyle çevir ve kaydırma tekerleğiyle yakınlaştır. Sağ üstteki tema düğmesi açık ve karanlık görünüm arasında geçiş yapar; seçimin sonraki açılış için saklanır. Önizlemedeki **PNG kaydet** düğmesi mevcut açının görüntüsünü indirir.
 
-## Başka bilgisayara kurulum
+Logo motoru CPU üzerinde maskeden dış hatları çıkarır ve bu hatlara hacim verir. SVG önce piksellere çevrilir. Kalınlık uzun kenarın %1–40’ı arasında ayarlanır. Fotoğraf, çizim veya yazıdaki küçük boşlukları önizlemede kontrol et.
 
-Windows x64, PowerShell 7, Node.js 24 ve npm, Git, Blender 5.2 ve en az 30 GB boş alan önerilir. GPU üretimi CUDA 13 uyumlu NVIDIA sürücüsü kullanır. İsteğe bağlı SkinTokens, Ubuntu adlı WSL dağıtımında C++23, CMake 3.25+, Ninja, Git ve nlohmann-json3-dev gerektirir. Test ortamı Ubuntu 26.04 ve GCC 15’tir. WSL içinde bağımlılıklar için aşağıdaki komutları kullan.
+![OEMK içinde logo modeli](docs/logo.png)
+
+## Kurulum
+
+Windows x64 üzerinde PowerShell 7, Node.js 24 ve npm, Git ve güncel Edge kullan. Blender çıktısı için Blender 5.2 gerekir. Tam kurulum için en az 30 GB boş alan önerilir. Model dosyaları GitHub paketinin dışında tutulur ve kurulumda kendi kaynaklarından indirilir. Tam model seti yaklaşık 19,6 GB’tır.
+
+1. [En yeni sürümden](https://github.com/jesraus/OEMK/releases/latest) `OEMK-Windows.zip` dosyasını indir ve tamamını örneğin `C:\OEMK` içine çıkar.
+2. `Kur.ps1` dosyasının bulunduğu klasörde bir terminal aç. Aşağıdaki seçeneklerden birini çalıştır.
+3. Kurulum bitince `OEMK.exe` dosyasına çift tıkla. Başlatıcıyı yanındaki `Studio` klasörüyle birlikte tut. Başlatıcı imzasızdır. Kaynakları [launcher.cs](Studio/launcher.cs) ve [build.ps1](Studio/build.ps1) içindedir.
+
+| Kurulum | PowerShell komutu |
+|---|---|
+| İşlemci, logo, yazı ve insansı hareketleri | `pwsh -File ./Kur.ps1 -SkipGPU -SkipSkin` |
+| İşlemci ve NVIDIA GPU | `pwsh -File ./Kur.ps1 -SkipSkin` |
+| İşlemci ve SkinTokens | `pwsh -File ./Kur.ps1 -SkipGPU` |
+| Tüm motorlar | `pwsh -File ./Kur.ps1` |
+
+TRELLIS.2 için CUDA 13 uyumlu NVIDIA sürücüsü gerekir. SkinTokens için WSL üzerinde adı `Ubuntu` olan bir dağıtım, C++23, CMake 3.25+, Ninja ve Git gerekir. Ubuntu 26.04 ile GCC 15 üzerinde sınandı. SkinTokens kurulacaksa önce Ubuntu terminalinde çalıştır.
 
 ```sh
 sudo apt-get update
 sudo apt-get install cmake ninja-build g++ git nlohmann-json3-dev
 ```
 
-Depoyu veya sürüm paketini yerel kısa bir yola çıkar. PowerShell 7 ile kökte `./Kur.ps1` çalıştır. Sadece TripoSR ve OEMK iskeleti için `./Kur.ps1 -SkipSkin -SkipGPU` yeterlidir. Kurulum paketleri ve yaklaşık 19,6 GB model dosyası kendi depolarından gelir. Çevrimdışı kullanım için bunları kurulu klasörde tut. Windows başlatıcısı imzasızdır. Kaynak kodu Studio/launcher.cs ve derleme betiği Studio/build.ps1 içindedir.
+## Karakter ve animasyon
+
+Karakter ve canlı kategorisinde hem görselden üretimde hem de **Açık modeli işle** ile mevcut GLB dosyalarında beş çıktı seçeneği sunulur:
+
+| Çıktı seçeneği | Ne üretir? |
+|---|---|
+| **Tümü · Orijinal + Rig + İskelet** | Ham orijinal GLB (`-Original.glb`), 19 kemikli uyarlanmış rig + 5 hareket (`.glb`) ve gerçek hiyerarşik kemiklerle ayrı iskelet GLB (`-Skeleton.glb`). Önizleme çubuğundan üçü arasında tek tıkla geçilir ve aktif olan GLB, Blender veya Three.js’e aktarılır. |
+| **Uyarlanmış rig + 5 hareket** | Gövde merkezini ve eklemleri ayrı dilimlerden ölçüp rigli model üretir; yanında ham orijinal kopyayı da saklar. |
+| **Sadece iskelet · 5 hareket** | Three.js ve Blender’da doğrudan görünen kemik geometrisiyle gerçek hiyerarşik eklemleri ve 5 klibi ayrı GLB olarak çıkarır. Model zaten iskeletli veya animasyonluysa mevcut kemik ve klipler bozulmadan korunur. |
+| **Orijinal GLB (değiştirmeden)** | Sadeleştirme (`optimize`) ve rig uygulamadan modeli olduğu gibi kaydeder. |
+| **SkinTokens · Otomatik iskelet** | CPU üzerinde farklı gövdelere kemik ve ağırlık tahmin eder (deneysel). |
+
+**Poz telafisi ve el eşyası kilidi** — Otomatik iskeletleyici gövde eksenini ham sınır kutusundan değil, gövde/bacak dilimlerinin yoğun medyanından hesaplar. Böylece elde tutulan uzun bir kılıç veya asa gövde merkezini kaydırmaz ve tek kolun boyunu şişirmez. Kol ve bacakların başlangıç poz açıları kuaterniyon telafisiyle standart koşu/yürüyüş eksenine oturtulur. Karakter elinde bir eşya tutuyorsa **El eşyası kilidi** (Sol / Sağ) o nesneyi ilgili el kemiğine sabitler. Yan yatmış veya aşırı eğik bir pozda bozuk koşu üretmemek için işlem atlanır, Türkçe uyarı gösterilir ve orijinal model korunur.
+
+SkinTokens CPU üzerinde farklı gövdelere kemik ve ağırlık tahmin eder. Otomatik yürüyüş klibi eklemez ve bazı modellerde UV dokusunu kaybedebilir. İnsansı hareket seti **Idle**, **Walk**, **Run**, **Wave** ve **Attack** kliplerinden oluşur. Üretimden sonra özellikle omuzları, dizleri ve ayakların yere temasını kontrol et.
+
+## Blender
+
+**GLB indir** seçeneği aktif modelin taşınabilir dosyasını verir. **Blender’da aç** o oturumda Rigger’ı da yükler. **Blender dosyası** düzenlenebilir bir `.blend` kopyası üretir. Entegrasyon varsayılan `C:\Program Files\Blender Foundation\Blender 5.2\blender.exe` konumunu kullanır. GLB dosyasını başka bir Blender sürümüne elle de alabilirsin.
+
+## Three.js
+
+Önce **Proje klasörü ekle** ile oyunun ana klasörünü bir kez seç. **Projeye aktar** aktif model (orijinal, uyarlanmış veya sadece iskelet) ile yükleme modülünü yerleştirir. Aynı ad varsa yeni klasör kullanır. Oyunun kaynak dosyaları değişmez. Arayüzde verilen örneği kendi sahnene bir kez bağla.
+
+| Proje türü | GLB | Yükleyici |
+|---|---|---|
+| Klasik web | `assets/models/OEMK/<ad>/` | GLB ile aynı klasör |
+| `public` klasörlü proje | `public/assets/models/OEMK/<ad>/` | `src/oemk/` |
+
+`three` ve `three/addons/` yollarının çözümlendiği bir projede örnek kullanım aşağıdaki gibidir. Dosya yolunu arayüzdeki gerçek adla değiştir. Sahne ve çizim döngüsü mevcut oyundan gelir.
+
+```js
+import { addOEMK } from './assets/models/OEMK/Atlas/Atlas.mjs';
+
+const actor = await addOEMK(scene);
+actor.model.position.set(0, 0, 0);
+if (actor.clips.includes('Walk')) actor.play('Walk');
+
+// Oyunun her karesinde geçen süreyi saniye cinsinden ilet.
+function updateCharacter(deltaSeconds) {
+  actor.update(deltaSeconds);
+}
+```
+
+Alt dizinden yayınlanan oyunlarda `addOEMK(scene, modelUrl)` ile özel bir adres verebilirsin. Sabit modellerde `actor.model` yeterlidir.
+
+## Geliştirme ve gizlilik
+
+Model indirmeden örnek arşivini incelemek, logo ve yazı üretmek, iskelet çıkarmak veya testleri çalıştırmak için kaynak dizininde aşağıdaki komutları kullan. Proje seçici gibi Windows işlevleri için EXE gerekir.
+
+```powershell
+cd Studio
+npm ci --ignore-scripts
+npm test
+npm start
+```
+
+Tarayıcıdan `http://127.0.0.1:47639` adresini aç. Açılışta işlemci, bellek ve ekran kartı bilgileri yerel olarak okunur. **Çıkış** yerel sunucuyu kapatır. Kurulumdan sonra üretim çevrimdışı çalışır. Görseller, oyun klasörleri veya çıktılar otomatik yayımlanmaz.
+
+| Konum | İçerik |
+|---|---|
+| `Studio/assets` | Örnekler, oluşturulan GLB ve Blender dosyaları |
+| `Studio/runs` | İş başına kaynak ve ara dosyalar |
+| `Studio/engines` | Yerel motorlar ve model ağırlıkları |
+| `Studio/projects.json` | Eklediğin oyun klasörleri |
+| `Studio/Deneme` | Oyuna dokunmadan aktarım deneme alanı |
+
+## Sorun giderme
+
+- **GPU belleği yetmiyor.** GPU kullanan diğer işleri kapat veya TripoSR seç. RAM miktarı ekran kartının belleğinden ayrıdır.
+- **Yazıda boşluklar doluyor.** Daha büyük bir kaynak ve şeffaf arka plan kullan. Önizlemede özellikle B, 8 ve O karakterlerini kontrol et.
+- **Arka yüz doğru çıkmadı.** Tek fotoğrafta görünmeyen ayrıntılar tahmin edilir. Nesneyi çapraz açıdan, sade arka planla yeniden dene.
+- **Üçgen sayısı hedefin üstünde.** Sadeleştirme, yüzey hatasını sınırlar. Üçgen bütçesi yaklaşık bir hedeftir.
+- **Karakter kayıyor veya eldeki nesne bükülüyor.** **Tümü** seçeneğiyle orijinal kopyayı koru, elde silah/asa varsa **El eşyası kilidi** (Sol / Sağ) seç. Birbirine değen uzuvları mümkünse Blender’da ayır.
+- **Three.js dosyayı bulamıyor.** GLB’nin adresini tarayıcıda açarak sınayıp modülün yolunu ve sunucu kökünü kontrol et.
 
 ## Örnek ölçümler ve sınırlar
 
@@ -47,7 +135,10 @@ Ryzen 9 8940HX, 16 GB RAM ve RTX 5060 Laptop 8 GB ile Atlas görseli üzerinde �
 | Modelado / TripoSR 256 CPU | 27,8 sn | 101.128 | 24.000 |
 | TRELLIS.2 GGUF 512 CUDA | 102,2 sn | 143.550 | 35.996 |
 
-İki modelin 19 kemik ve beş kliple Blender’a aktarımı doğrulandı. Three.js test projesinde iki GLB için tüm kliplerde yüzey noktaları hareket etti. SkinTokens CPU örneği 22 kemik üretti. Örnek GLB’ler Khronos doğrulamasından geçti. Yeni bir bilgisayarda sıfırdan kurulum ayrıca sınanmadı.
+![TripoSR örneği](Studio/web/cpu.png)
+![TRELLIS.2 örneği](Studio/web/gpu.png)
+
+İki modelin 19 kemik ve beş kliple Blender’a aktarımı doğrulandı. Three.js test projesinde iki GLB için tüm kliplerde yüzey noktaları hareket etti. SkinTokens CPU örneği 22 kemik üretti. Örnek ve üretilen GLB’ler (ev, logo, yazı, uyarlanmış karakter ve sadece iskelet) Khronos `gltf-validator` doğrulamasından sıfır hata ile geçti. Yeni bir bilgisayarda sıfırdan kurulum ayrıca sınanmadı.
 
 Uyum yüzdesi OEMK’nin yerel donanım hedeflerine göre hesaplanır. Netlik yüzdesi giriş görselinde kenar kontrastını ölçer. Bu değerler üretim başarısını veya nihai model kalitesini garanti etmez. Bir fotoğrafın göstermediği yüzeyler tahmin edilir.
 
@@ -56,6 +147,6 @@ Uyum yüzdesi OEMK’nin yerel donanım hedeflerine göre hesaplanır. Netlik y�
 - [Modelado](https://github.com/alegauss/modelado) ve [TripoSR](https://github.com/VAST-AI-Research/TripoSR)
 - [Microsoft TRELLIS.2](https://github.com/microsoft/TRELLIS.2) için [trellis.cpp](https://github.com/pwilkin/trellis.cpp) Windows CUDA çalışma zamanı ve [GGUF ağırlıkları](https://huggingface.co/ilintar/trellis2-gguf)
 - [SkinTokens CPU](https://github.com/localai-org/skin-tokens.cpp) ve [F16 ağırlıkları](https://huggingface.co/LocalAI-io/SkinTokens-GGUF)
-- [Rigger](https://github.com/asu37/Rigger), [Blender](https://www.blender.org/), [Three.js](https://threejs.org/) ve [glTF Transform](https://gltf-transform.dev/)
+- [Rigger](https://github.com/asu37/Rigger), [Blender](https://www.blender.org/), [Three.js](https://threejs.org/), [glTF Transform](https://gltf-transform.dev/), [sharp](https://sharp.pixelplumbing.com/) ve [d3-contour](https://github.com/d3/d3-contour)
 
 Bu bileşenlerin her biri kendi lisansına tabidir. Üretimler yerel çalışır. Görseller ve kullanıcı projeleri GitHub’a otomatik gönderilmez.

@@ -9,9 +9,9 @@ using System.Reflection;
 using System.Drawing;
 [assembly: AssemblyTitle("OEMK")]
 [assembly: AssemblyProduct("OEMK")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 class App {
- const string url="http://127.0.0.1:47638/";
+ const string url="http://127.0.0.1:47639/";
  static bool Up(){
   try {var r=(HttpWebRequest)WebRequest.Create(url+"health");r.Proxy=null;r.Timeout=700;using(var resp=r.GetResponse())using(var f=new StreamReader(resp.GetResponseStream()))return f.ReadToEnd()=="OEMK-v1";}catch{return false;}
  }
@@ -29,8 +29,13 @@ class App {
     splash.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
     splash.Controls.Add(new PictureBox{Image=Image.FromFile(Path.Combine(root,"web","OEMK.png")),SizeMode=PictureBoxSizeMode.Zoom,Bounds=new Rectangle(241,32,98,98)});
     splash.Controls.Add(new Label{Text="OEMK’ye hoş geldin.",Font=new Font("Segoe UI",22,FontStyle.Bold),ForeColor=Color.FromArgb(11,67,74),TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,135,580,58)});
-    splash.Controls.Add(new Label{Text="Bugün hangi karaktere hayat vereceğiz?",Font=new Font("Segoe UI",13),ForeColor=Color.FromArgb(17,91,94),TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,190,580,40)});
+    splash.Controls.Add(new Label{Text="Bugün neyi 3D’ye dönüştürelim?",Font=new Font("Segoe UI",13),ForeColor=Color.FromArgb(17,91,94),TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,190,580,40)});
     splash.Controls.Add(new Label{Text="Donanım taranıyor  ·  3D atölyen hazırlanıyor",Font=new Font("Segoe UI",10),ForeColor=Color.FromArgb(53,106,122),TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,251,580,34)});
+    string theme=Path.Combine(root,"theme.txt");
+    if(File.Exists(theme)&&File.ReadAllText(theme)=="dark"){
+      splash.BackColor=Color.FromArgb(8,12,15);
+      foreach(Control el in splash.Controls)el.ForeColor=Color.FromArgb(179,246,222);
+    }
     splash.Show();Application.DoEvents();
    }
    if(!File.Exists(Path.Combine(root,"server.mjs")))throw new Exception("OEMK.exe ile Studio klasörünü aynı dizinde tut.");
@@ -40,7 +45,7 @@ class App {
     var start=new ProcessStartInfo(node,"server.mjs"){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true};
     Process.Start(start);
     int i=0;while(!Up()&&i++<40)Thread.Sleep(220);
-    if(!Up())throw new Exception("Yerel sunucu açılamadı. Kurulumu ve 47638 bağlantı noktasını kontrol et.");
+    if(!Up())throw new Exception("Yerel sunucu açılamadı. Kurulumu ve 47639 bağlantı noktasını kontrol et.");
    }
    if(args.Length>0&&args[0]=="--test")return;
    while((DateTime.UtcNow-started).TotalSeconds<2.35){Application.DoEvents();Thread.Sleep(45);}

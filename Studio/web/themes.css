@@ -1,0 +1,275 @@
+#views {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+#views button {
+  flex: 1;
+}
+#theme {
+  min-width: 110px;
+}
+#textControls,
+#flatSettings,
+#charSettings {
+  display: grid;
+  gap: 10px;
+}
+.variants {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.variants button {
+  flex: 1;
+  padding: 8px 10px;
+}
+.variants button.on {
+  background: #047e6d;
+  color: #fff;
+  border-color: transparent;
+}
+#warning {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff4e2;
+  border: 1px solid #f2c484;
+  color: #7d4200;
+  font-size: 12px;
+  line-height: 1.45;
+}
+#variantTag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--green);
+  background: #e7faf5;
+  padding: 6px 10px;
+  border-radius: 9px;
+  margin-top: -6px;
+}
+:is(#textControls, #flatSettings) .row label:first-child {
+  flex: 3;
+  text-align: left;
+}
+:is(#textControls, #flatSettings) .row label {
+  padding: 0;
+  text-align: left;
+}
+input[type="color"] {
+  padding: 3px;
+  cursor: pointer;
+  min-width: 46px;
+}
+input[type="range"] {
+  padding: 0;
+  accent-color: #09a68d;
+}
+#amount {
+  float: right;
+  color: var(--green);
+}
+#preview {
+  max-height: 90px;
+}
+#textControls:has(+ .drop) ~ .drop {
+  min-height: 82px;
+}
+.left:has(#textControls:not([hidden])) .drop img {
+  height: 60px;
+}
+.left:has(#textControls:not([hidden])) .drop {
+  min-height: 68px;
+}
+#name,
+#words {
+  max-width: 100%;
+}
+#dir {
+  font-size: 11px;
+}
+#status {
+  white-space: nowrap;
+}
+#textControls .row label {
+  min-width: 0;
+}
+.dark {
+  background: #06080b;
+  color-scheme: dark;
+}
+.dark body {
+  background: #050709;
+  color: #ebf7f6;
+  --green: #57e3c0;
+  --line: #29343e;
+}
+.dark :is(header, aside, dialog, .player) {
+  background: #101519;
+  color: #ebf7f6;
+}
+.dark
+  :is(
+    input:not([type="range"]),
+    select,
+    button:not(.primary, .link, #play),
+    a
+  ) {
+  background: #192329;
+  color: #e4efef;
+  border-color: #32404a;
+}
+.dark #status,
+.dark .sys,
+.dark .sys #machine {
+  background: #102824;
+  color: #83e7cb;
+}
+.dark .sys #compare {
+  background: #302957;
+  color: #d8ceff;
+}
+.dark :is(.drop, .info, pre) {
+  background: #172227;
+  color: #ecfaf7;
+}
+.dark .drop {
+  border-color: #408a7f;
+}
+.dark .drop:hover {
+  background: #1d3533;
+}
+.dark :is(em, p, .info span, .time) {
+  color: #a9bec7;
+}
+.dark :is(.drop strong, #progress, #rating, .compare b, #analysis .samples) {
+  color: #73e4c5;
+}
+.dark .viewport {
+  background: radial-gradient(
+    ellipse at 55% 48%,
+    #25353f 0,
+    #141c24 48%,
+    #06090d 100%
+  );
+}
+.dark .viewtop small {
+  color: #7ce6d5;
+}
+.dark #view .tools button.on,
+.dark #clips button.on,
+.dark #variants button.on {
+  color: #13251c;
+  background: #6ae9c5;
+  border-color: transparent;
+}
+.dark #warning {
+  background: #332412;
+  border-color: #8c5c22;
+  color: #ffd7a6;
+}
+.dark #variantTag {
+  background: #102824;
+  color: #7ee8cc;
+}
+.dark #play {
+  background: #ff9155;
+}
+.dark .compare {
+  background: #1c272e;
+}
+.dark .compare:nth-child(2n) {
+  background: #102e2a;
+}
+.dark #seek {
+  background: #384751;
+}
+.dark #export {
+  background: #6a54e9;
+}
+.dark #make {
+  background: #0db798;
+  color: #051d1a;
+}
+.dark button:hover:not(:disabled),
+.dark a:hover {
+  border-color: #50ebca;
+  filter: brightness(1.18);
+}
+.dark .row a {
+  color: #b7f7ea;
+}
+.dark #toast {
+  background: #21665f;
+}
+.dark .bar {
+  background: #384850;
+}
+.dark .primary {
+  color: #fff;
+}
+.dark .link {
+  color: var(--green);
+}
+.dark .tools button {
+  box-shadow: 0 2px 9px #0005;
+}
+@media (max-width: 980px) {
+  header {
+    gap: 7px;
+  }
+  #status {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  #theme {
+    min-width: 0;
+  }
+  header {
+    height: auto;
+    padding: 8px;
+    flex-wrap: wrap;
+  }
+  #help,
+  #quit,
+  #theme {
+    padding: 7px;
+    font-size: 12px;
+  }
+  header img {
+    width: 34px;
+    height: 34px;
+  }
+  header strong {
+    font-size: 17px;
+  }
+}
+@media (max-height: 850px) {
+  .left {
+    gap: 8px;
+  }
+  .left .drop {
+    padding: 4px;
+    min-height: 64px;
+  }
+  #preview {
+    max-height: 65px;
+  }
+  .left label > select,
+  .left label > input {
+    height: 34px;
+    margin-top: 4px;
+    padding: 5px 8px;
+  }
+  .left p {
+    margin-top: 0;
+  }
+  #views button {
+    padding: 8px;
+  }
+  #views {
+    margin-top: 9px;
+  }
+}

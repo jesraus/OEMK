@@ -5,8 +5,13 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="token" content="@@token@@" />
     <title>OEMK · 3D Atölye</title>
+    <script>
+      if (localStorage.getItem("theme") === "dark")
+        document.documentElement.classList.add("dark");
+    </script>
     <link rel="icon" href="/OEMK.png" />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/themes.css" />
     <script type="importmap">
       {
         "imports": {
@@ -21,6 +26,7 @@
       <img src="/OEMK.png" width="43" height="43" /><strong>OEMK</strong
       ><span class="bar"></span><span>3D Atölye</span><span class="push"></span
       ><small id="status">Motorlar kontrol ediliyor</small
+      ><button id="theme">☾ Karanlık mod</button
       ><button id="help">? &nbsp; Kılavuz</button
       ><button id="quit" title="Yerel sunucuyu kapat">Çıkış</button>
     </header>
@@ -31,20 +37,48 @@
     <main>
       <aside class="left">
         <h2><b>1</b> Model oluştur</h2>
+        <label
+          >Ne üreteceksin?
+          <select id="kind">
+            <option value="object">Genel nesne</option>
+            <option value="building">Ev ve yapı</option>
+            <option value="gear">Ekipman</option>
+            <option value="accessory">Aksesuar</option>
+            <option value="logo">Logo ve amblem</option>
+            <option value="text">Harf ve yazı</option>
+            <option value="character">Karakter ve canlı</option>
+          </select>
+        </label>
+        <div id="textControls" hidden>
+          <label>Yazı<input id="words" value="OEMK" maxlength="32" /></label>
+          <div class="row">
+            <label
+              >Yazı tipi<select id="font">
+                <option>Arial Black</option>
+                <option>Georgia</option>
+                <option>Segoe UI</option>
+                <option>Consolas</option>
+              </select></label
+            ><label
+              >Ön yüz<input id="ink" type="color" value="#ff832d"
+            /></label>
+          </div>
+          <button id="drawText" class="link">Yazıyı kullan</button>
+        </div>
         <label class="drop" id="drop"
           ><input
             type="file"
             id="upload"
-            accept="image/png,image/jpeg"
+            accept="image/png,image/jpeg,image/webp,image/svg+xml"
             hidden
-          /><img src="/assets/Atlas.png" id="preview" /><span
-            ><strong id="label">Görsel seç</strong><em>PNG veya JPG sürükle</em
-            ><em id="example">Örnek robot seçili</em></span
+          /><img src="/assets/Ev.png" id="preview" /><span
+            ><strong id="label">Görsel seç</strong><em>PNG, JPG, WebP, SVG</em
+            ><em id="example">Örnek ev seçili</em></span
           ></label
         >
         <div id="rating">Ölçülüyor…</div>
-        <label>Model adı<input id="name" value="Atlas" maxlength="36" /></label>
-        <label
+        <label>Model adı<input id="name" value="Ev" maxlength="36" /></label>
+        <label id="engineLabel"
           >Üretim motoru<select id="engine">
             <option value="cpu">TripoSR · İşlemci</option>
             <option value="gpu">TRELLIS.2 · Ekran kartı</option>
@@ -57,15 +91,49 @@
             <option value="high">Yüksek · 384</option>
           </select></label
         >
-        <label
-          >Model türü<select id="mode">
-            <option value="human">İnsansı · 5 hareket</option>
-            <option value="static">Nesne · Hareketsiz</option>
-            <option value="skin">SkinTokens · Otomatik iskelet</option>
-          </select></label
-        >
-        <p id="hint">Önden görünen, ayakta ve kolları açık karakterler için.</p>
-        <label
+        <div id="flatSettings" hidden>
+          <label id="maskLabel"
+            >Şekli ayır<select id="mask">
+              <option value="auto">Otomatik arka plan</option>
+              <option value="alpha">Şeffaflığı kullan</option>
+              <option value="dark">Koyu şekil</option>
+              <option value="light">Açık şekil</option>
+            </select></label
+          >
+          <div class="row">
+            <label
+              >Kalınlık <output id="amount">%10</output
+              ><input
+                type="range"
+                id="depth"
+                min="1"
+                max="40"
+                value="10" /></label
+            ><label
+              >Kenar<input id="edge" type="color" value="#087465"
+            /></label>
+          </div>
+        </div>
+        <div id="charSettings" hidden>
+          <label id="modeLabel"
+            >Karakter çıktısı<select id="mode">
+              <option value="both">Tümü · Orijinal + Rig + İskelet</option>
+              <option value="human">Uyarlanmış rig + 5 hareket</option>
+              <option value="skeleton">Sadece iskelet · 5 hareket</option>
+              <option value="original">Orijinal GLB (değiştirmeden)</option>
+              <option value="skin">SkinTokens · Otomatik iskelet</option>
+            </select></label
+          >
+          <label id="propLockLabel"
+            >El eşyası kilidi<select id="propLock">
+              <option value="none">Yok (serbest eller)</option>
+              <option value="left">Sol ele kilitle</option>
+              <option value="right">Sağ ele kilitle</option>
+            </select></label
+          >
+        </div>
+        <p id="hint">Tek bir nesne seç. Arka plan sade olmalı.</p>
+        <label id="budgetLabel"
           >Hedef üçgen sayısı<select id="budget">
             <option value="12000">12.000 · Mobil</option>
             <option selected value="24000">24.000 · Dengeli</option>
@@ -75,6 +143,7 @@
         >
         <button class="primary" id="make">✦ &nbsp; Model üret</button>
         <div id="progress" hidden></div>
+        <div id="warning" hidden role="status"></div>
       </aside>
       <section>
         <div class="viewport" id="view">
@@ -88,11 +157,26 @@
           <div class="tools">
             <button id="bone" disabled>İskelet</button
             ><button id="wire">Tel kafes</button
-            ><button id="spin">Döndür</button>
+            ><button id="spin">Döndür</button
+            ><button id="snap" title="Mevcut görünümü PNG olarak kaydet">
+              PNG kaydet
+            </button>
           </div>
         </div>
         <div class="player">
-          <h2><b>2</b> Hareketi dene</h2>
+          <h2><b>2</b> <span id="inspectTitle">Modeli incele</span></h2>
+          <div id="variants" class="variants" hidden>
+            <button data-variant="original">Orijinal</button
+            ><button data-variant="rigged">Uyarlanmış</button
+            ><button data-variant="skeleton">İskelet</button>
+          </div>
+          <div id="views">
+            <button data-side="front">Ön</button
+            ><button data-side="side">Sağ</button
+            ><button data-side="back">Arka</button
+            ><button data-side="top">Üst</button
+            ><button data-side="angle">Perspektif</button>
+          </div>
           <div class="strip">
             <button id="play" title="Duraklat">Ⅱ</button>
             <div id="clips"></div>
@@ -109,11 +193,14 @@
       <aside class="right">
         <h2>Model arşivi</h2>
         <select id="library" aria-label="Model arşivi"></select>
+        <div id="variantTag" hidden></div>
         <div class="info">
           <div><span>Üçgen</span><strong id="faces">—</strong></div>
           <div><span>Boyut</span><strong id="size">—</strong></div>
-          <div><span>Kemik</span><strong id="bones">—</strong></div>
-          <div><span>Animasyon</span><strong id="anims">—</strong></div>
+          <div><span id="statA">Kemik</span><strong id="bones">—</strong></div>
+          <div>
+            <span id="statB">Animasyon</span><strong id="anims">—</strong>
+          </div>
         </div>
         <div class="row">
           <a id="download" download>↓ &nbsp; GLB indir</a

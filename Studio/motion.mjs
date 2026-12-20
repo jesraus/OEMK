@@ -1,4 +1,4 @@
-import { NodeIO } from "@gltf-transform/core";
+import { Document, NodeIO } from "@gltf-transform/core";
 import {
   simplify,
   weld,
@@ -8,32 +8,168 @@ import {
 } from "@gltf-transform/functions";
 import { MeshoptSimplifier } from "meshoptimizer";
 import { Vector3, Quaternion, Euler, Matrix4 } from "three";
-import { readFile } from "node:fs/promises";
+import { readFile, copyFile } from "node:fs/promises";
+
 export const io = new NodeIO().setLogger({
   warn() {},
   debug() {},
   info() {},
   error: console.error,
 });
+
+const V = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+async function readDoc(src) {
+  return io.readBinary(new Uint8Array(await readFile(src)));
+}
+
+function quantile(arr, q, def = 0) {
+  if (!arr.length) return def;
+  const s = Float64Array.from(arr).sort();
+  const pos = clamp(q, 0, 1) * (s.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(s.length - 1, lo + 1);
+  return s[lo] + (s[hi] - s[lo]) * (pos - lo);
+}
+
+function median(arr, def = 0) {
+  return quantile(arr, 0.5, def);
+}
+
+function robustMedian(arr, def = 0) {
+  if (!arr.length) return def;
+  const m = median(arr, def);
+  const devs = arr.map((v) => Math.abs(v - m));
+  const mad = median(devs, 0);
+  const lim = Math.max(mad * 2.5, 1e-4);
+  const inliers = arr.filter((v) => Math.abs(v - m) <= lim);
+  return median(inliers, m);
+}
+
+function robustCenter3(pts, defVec = V()) {
+  if (!pts.length) return defVec.clone();
+  return V(
+    robustMedian(
+      pts.map((p) => p.x),
+      defVec.x,
+    ),
+    robustMedian(
+      pts.map((p) => p.y),
+      defVec.y,
+    ),
+    robustMedian(
+      pts.map((p) => p.z),
+      defVec.z,
+    ),
+  );
+}
+
+function findDenseMode1D(vals, winRadius, def = 0) {
+  if (!vals.length) return def;
+  const s = Float64Array.from(vals).sort();
+  const span = Math.max(winRadius * 2, 1e-4);
+  let bestCount = -1;
+  let bestI = 0;
+  let bestJ = 0;
+  let i = 0;
+  for (let j = 0; j < s.length; j++) {
+    while (s[j] - s[i] > span) i++;
+    const cnt = j - i + 1;
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      bestI = i;
+      bestJ = j;
+    }
+  }
+  const mid = Math.floor((bestI + bestJ) / 2);
+  return s[mid];
+}
+
+function distToSeg(pt, a, b) {
+  const ab = b.clone().sub(a);
+  const lenSq = ab.lengthSq();
+  if (lenSq < 1e-10) return pt.distanceTo(a);
+  const t = clamp(pt.clone().sub(a).dot(ab) / lenSq, 0, 1);
+  return pt.distanceTo(a.clone().addScaledVector(ab, t));
+}
+
+function safeUnitQuat(from, to, fallbackAxis) {
+  const f = from.clone().normalize();
+  const t = to.clone().normalize();
+  if (f.lengthSq() < 1e-8 || t.lengthSq() < 1e-8) return new Quaternion();
+  const d = f.dot(t);
+  if (d > 0.99999) return new Quaternion();
+  if (d < -0.99999) {
+    const axis = fallbackAxis.clone().normalize();
+    return new Quaternion().setFromAxisAngle(
+      axis.lengthSq() > 1e-8 ? axis : V(0, 0, 1),
+      Math.PI,
+    );
+  }
+  return new Quaternion().setFromUnitVectors(f, t);
+}
+
+export async function inspectGlb(src) {
+  const doc = await readDoc(src);
+  const root = doc.getRoot();
+  const skins = root.listSkins();
+  const anims = root.listAnimations();
+  const meshes = root.listMeshes();
+  const jointCount = skins.reduce((n, s) => n + s.listJoints().length, 0);
+  const clipNames = anims.map((a) => a.getName() || "Animasyon");
+  const isSkeletonOnly =
+    root.listScenes().some((s) => s.getExtras()?.skeletonOnly) ||
+    root.listNodes().some((n) => n.getExtras()?.skeletonOnly);
+  return {
+    hasSkin: skins.length > 0,
+    hasAnimations: anims.length > 0,
+    jointCount,
+    clipNames,
+    meshCount: meshes.length,
+    isSkeletonOnly,
+  };
+}
+
 export async function optimize(src, dst, budget) {
-  const doc = await io.readBinary(new Uint8Array(await readFile(src)));
+  const doc = await readDoc(src);
   const root = doc.getRoot();
   if (root.listSkins().length || root.listAnimations().length)
     throw Error("İskelet kurmak için hareketsiz, kemiksiz bir model seç.");
   const meshNodes = root.listNodes().filter((n) => n.getMesh());
-  if (meshNodes.length !== 1)
-    throw Error("Tek parça bir model gerekli. Blender’da objeleri birleştir.");
-  const n = meshNodes[0],
-    mesh = n.getMesh(),
-    ps = mesh.listPrimitives();
-  if (ps.some((p) => p.getMode() !== 4))
-    throw Error("Model üçgen yüzeylerden oluşmalı.");
-  const world = n.getWorldMatrix();
-  for (const p of ps) transformPrimitive(p, world);
+  if (!meshNodes.length)
+    throw Error("Modelde işlenebilir üçgen yüzey bulunamadı.");
+  for (const mn of meshNodes) {
+    if (mn.getMesh().listPrimitives().some((p) => p.getMode() !== 4))
+      throw Error("Model üçgen yüzeylerden oluşmalı.");
+  }
+  const worlds = meshNodes.map((mn) => mn.getWorldMatrix());
+  const n = meshNodes[0];
+  const mesh = n.getMesh();
   const scene = root.listScenes()[0];
+  for (let idx = 0; idx < meshNodes.length; idx++) {
+    const mn = meshNodes[idx];
+    const world = worlds[idx];
+    const m = mn.getMesh();
+    for (const p of [...m.listPrimitives()]) {
+      transformPrimitive(p, world);
+      if (mn !== n) {
+        m.removePrimitive(p);
+        mesh.addPrimitive(p);
+      }
+    }
+  }
   n.getParentNode()?.removeChild(n);
   scene.addChild(n);
   n.setMatrix(new Matrix4().toArray());
+  for (let idx = 1; idx < meshNodes.length; idx++) {
+    const mn = meshNodes[idx];
+    const m = mn.getMesh();
+    mn.setMesh(null);
+    if (!mn.listChildren().length) mn.dispose();
+    if (m && m !== mesh) m.dispose();
+  }
+  const ps = mesh.listPrimitives();
   const count = ps.reduce(
     (v, p) =>
       v +
@@ -56,77 +192,685 @@ export async function optimize(src, dst, budget) {
   }
   await io.write(dst, doc);
 }
-const V = (...a) => new Vector3(...a);
-export async function rig(src, dst) {
-  const d = await io.read(src),
-    r = d.getRoot(),
-    buf = r.listBuffers()[0],
-    scene = r.listScenes()[0],
-    node = r.listNodes().find((n) => n.getMesh());
-  const ps = node.getMesh().listPrimitives();
-  const low = V(Infinity, Infinity, Infinity),
-    hi = V(-Infinity, -Infinity, -Infinity);
-  for (const p of ps) {
-    const a = p.getAttribute("POSITION");
-    low.min(V(...a.getMin([])));
-    hi.max(V(...a.getMax([])));
-  }
-  const H = hi.y - low.y,
-    cx = (low.x + hi.x) / 2,
-    cz = (low.z + hi.z) / 2,
-    w = (hi.x - low.x) / H / 2;
-  if (!(H > 0 && w > 0.11 && w < 1.2))
-    throw Error("Önden, ayakta, kolları gövdeden açık bir karakter kullan.");
-  const points = [];
-  for (const p of ps) {
-    const a = p.getAttribute("POSITION");
-    for (let i = 0; i < a.getCount(); i++) {
-      let [x, y, z] = a.getElement(i, []);
-      points.push(V((x - cx) / H, (y - low.y) / H, (z - cz) / H));
+
+function collectWorldPoints(doc) {
+  const root = doc.getRoot();
+  const meshNodes = root.listNodes().filter((n) => n.getMesh());
+  const rawPts = [];
+  const mat = new Matrix4();
+  for (const mn of meshNodes) {
+    mat.fromArray(mn.getWorldMatrix());
+    for (const p of mn.getMesh().listPrimitives()) {
+      const a = p.getAttribute("POSITION");
+      if (!a) continue;
+      for (let i = 0; i < a.getCount(); i++) {
+        const [x, y, z] = a.getElement(i, []);
+        rawPts.push(V(x, y, z).applyMatrix4(mat));
+      }
     }
   }
-  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-  const median = (a, def) =>
-    a.length ? a.sort((a, b) => a - b)[Math.floor(a.length / 2)] : def;
-  function slice(y, fn = () => true) {
-    return points.filter(
-      (v) => Math.abs(v.y - y) < 0.023 && fn(Math.abs(v.x), v.z),
-    );
+  return { meshNodes, rawPts };
+}
+
+export function analyzeCharacter(doc, opts = {}) {
+  const { rawPts } = collectWorldPoints(doc);
+  if (rawPts.length < 24) {
+    return {
+      reliable: false,
+      reasons: ["Modelde yeterli köşe noktası bulunamadı."],
+      warning:
+        "Poz otomatik koşu/iskelet için güvenilir bulunmadı: Modelde yeterli köşe noktası bulunamadı. Orijinal model korundu.",
+    };
   }
-  const ankle = clamp(
-    median(
-      slice(0.14).map((p) => Math.abs(p.x)),
-      0.103,
-    ),
-    0.054,
-    0.205,
-  );
-  const hip = ankle * 0.68;
-  let ymax = median(
-    points.filter((v) => Math.abs(v.x) > w * 0.9).map((v) => v.y),
-    0.39,
-  );
-  const hand = clamp(ymax, 0.27, 0.74),
-    sh = clamp(0.7 + (hand - 0.4) * 0.37, 0.65, 0.81);
-  const sx = clamp(w * 0.39, 0.105, 0.196),
-    ex = (sx + w * 0.9) * 0.5,
-    ey = (hand + sh) * 0.5;
-  const legZ = median(
-      slice(0.2).map((p) => p.z),
-      0,
-    ),
-    torso = median(
-      slice(0.56, (x) => x < sx * 0.65).map((p) => p.z),
-      0,
+
+  // 1. Robust height & body core centerline (NEVER centered by raw bbox with held item!)
+  const allYs = rawPts.map((p) => p.y);
+  const rawYMin = quantile(allYs, 0.004);
+  const rawYMax = quantile(allYs, 0.996);
+  const H0 = rawYMax - rawYMin;
+  if (!(H0 > 1e-5)) {
+    return {
+      reliable: false,
+      reasons: ["Model yüksekliği geçersiz."],
+      warning:
+        "Poz otomatik koşu/iskelet için güvenilir bulunmadı: Model yüksekliği geçersiz. Orijinal model korundu.",
+    };
+  }
+
+  // Initial dense body column in X across mid-body height
+  const midXs = rawPts
+    .filter(
+      (p) => p.y >= rawYMin + 0.12 * H0 && p.y <= rawYMin + 0.9 * H0,
+    )
+    .map((p) => p.x);
+  let cx = findDenseMode1D(midXs, 0.16 * H0, median(midXs, 0));
+
+  // Initial core Y bounds inside body column (rejecting tall held spears/staffs outside body)
+  const topCoreYs = rawPts
+    .filter((p) => Math.abs(p.x - cx) < 0.22 * H0 && p.y > rawYMin + 0.55 * H0)
+    .map((p) => p.y);
+  const botCoreYs = rawPts
+    .filter((p) => Math.abs(p.x - cx) < 0.34 * H0 && p.y < rawYMin + 0.42 * H0)
+    .map((p) => p.y);
+  let yMax = topCoreYs.length >= 6 ? quantile(topCoreYs, 0.995, rawYMax) : rawYMax;
+  let yMin = botCoreYs.length >= 6 ? quantile(botCoreYs, 0.005, rawYMin) : rawYMin;
+  let H = yMax - yMin;
+  if (!(H > H0 * 0.25)) {
+    yMin = rawYMin;
+    yMax = rawYMax;
+    H = H0;
+  }
+
+  // Refine cx using independent torso, head, and leg-pair slices
+  const sliceCenterX = [];
+  for (const ny of [0.48, 0.56, 0.64, 0.72, 0.87, 0.92]) {
+    const band = rawPts.filter(
+      (p) =>
+        Math.abs((p.y - yMin) / H - ny) < 0.032 &&
+        Math.abs(p.x - cx) < 0.2 * H,
     );
-  const skin = d.createSkin("OEMK").setInverseBindMatrices(null),
-    bones = [],
-    by = {};
-  function add(name, parent, x, y, z) {
-    const v = V(x, y, z),
-      pos = V(x * H + cx, y * H + low.y, z * H + cz);
-    const b = d.createNode(name),
-      par = by[parent];
+    if (band.length >= 6) {
+      sliceCenterX.push(
+        findDenseMode1D(
+          band.map((p) => p.x),
+          0.095 * H,
+          cx,
+        ),
+      );
+    }
+  }
+  for (const ny of [0.16, 0.24, 0.32]) {
+    const band = rawPts.filter(
+      (p) => Math.abs((p.y - yMin) / H - ny) < 0.032,
+    );
+    const lPts = band
+      .filter((p) => p.x > cx + 0.01 * H && p.x < cx + 0.3 * H)
+      .map((p) => p.x);
+    const rPts = band
+      .filter((p) => p.x < cx - 0.01 * H && p.x > cx - 0.3 * H)
+      .map((p) => p.x);
+    if (lPts.length >= 4 && rPts.length >= 4) {
+      sliceCenterX.push((robustMedian(lPts, cx) + robustMedian(rPts, cx)) * 0.5);
+    }
+  }
+  if (sliceCenterX.length >= 2) {
+    cx = robustMedian(sliceCenterX, cx);
+  }
+
+  // Robust cz from torso core (rejecting capes, backpacks, forward spears)
+  const torsoZs = rawPts
+    .filter(
+      (p) =>
+        Math.abs(p.x - cx) < 0.14 * H &&
+        (p.y - yMin) / H >= 0.42 &&
+        (p.y - yMin) / H <= 0.74,
+    )
+    .map((p) => p.z);
+  let cz = findDenseMode1D(
+    torsoZs.length >= 6 ? torsoZs : rawPts.map((p) => p.z),
+    0.1 * H,
+    0,
+  );
+
+  // Second pass on core Y bounds using both cx and cz
+  const topCore2 = rawPts
+    .filter(
+      (p) =>
+        Math.abs(p.x - cx) < 0.2 * H &&
+        Math.abs(p.z - cz) < 0.28 * H &&
+        p.y > yMin + 0.55 * H,
+    )
+    .map((p) => p.y);
+  const botCore2 = rawPts
+    .filter(
+      (p) =>
+        Math.abs(p.x - cx) < 0.34 * H &&
+        Math.abs(p.z - cz) < 0.28 * H &&
+        p.y < yMin + 0.42 * H,
+    )
+    .map((p) => p.y);
+  if (topCore2.length >= 6 && botCore2.length >= 6) {
+    const yMax2 = quantile(topCore2, 0.995, yMax);
+    const yMin2 = quantile(botCore2, 0.005, yMin);
+    if (yMax2 - yMin2 > H0 * 0.25) {
+      yMax = yMax2;
+      yMin = yMin2;
+      H = yMax - yMin;
+    }
+  }
+
+  const pts = rawPts.map((p) =>
+    V((p.x - cx) / H, (p.y - yMin) / H, (p.z - cz) / H),
+  );
+
+  const slice = (y, half = 0.025, fn = null) =>
+    pts.filter(
+      (p) => Math.abs(p.y - y) <= half && (!fn || fn(p)),
+    );
+
+  // Core body width (5%..95% trimmed X rejects thin held props while catching lying/wide shapes)
+  const coreXs = pts
+    .filter((p) => p.y >= 0.04 && p.y <= 0.96)
+    .map((p) => p.x);
+  const coreXMin = quantile(coreXs, 0.05, -0.2);
+  const coreXMax = quantile(coreXs, 0.95, 0.2);
+  const coreWidthRatio = (coreXMax - coreXMin) * 0.5;
+
+  // 2. Vertical torso landmarks via slice geometry
+  let highestGapY = null;
+  for (let y = 0.24; y <= 0.54; y += 0.02) {
+    const band = slice(y, 0.018, (p) => Math.abs(p.x) < 0.24 && Math.abs(p.z) < 0.22);
+    const leftC = band.filter((p) => p.x > 0.022).length;
+    const rightC = band.filter((p) => p.x < -0.022).length;
+    const midC = band.filter((p) => Math.abs(p.x) <= 0.02).length;
+    if (leftC >= 3 && rightC >= 3 && midC <= Math.max(2, (leftC + rightC) * 0.09)) {
+      highestGapY = y;
+    }
+  }
+  const crotchY = clamp(highestGapY != null ? highestGapY + 0.025 : 0.44, 0.36, 0.51);
+
+  let neckY = 0.805;
+  let bestNeckW = Infinity;
+  for (let y = 0.74; y <= 0.87; y += 0.015) {
+    const band = slice(y, 0.016, (p) => Math.abs(p.x) < 0.16 && Math.abs(p.z) < 0.18);
+    if (band.length >= 6) {
+      const xs = band.map((p) => p.x);
+      const span = quantile(xs, 0.9, 0.1) - quantile(xs, 0.1, -0.1);
+      if (span > 0.025 && span < bestNeckW) {
+        bestNeckW = span;
+        neckY = y;
+      }
+    }
+  }
+  neckY = clamp(neckY, 0.75, 0.86);
+
+  const shY = clamp(neckY - 0.048, 0.68, 0.805);
+  const hipsY = clamp(crotchY + 0.04, 0.42, 0.53);
+  const hipJointY = clamp(crotchY + 0.014, 0.4, 0.51);
+  const spineY = hipsY + (shY - hipsY) * 0.28;
+  const chestY = hipsY + (shY - hipsY) * 0.66;
+  const headY = clamp(neckY + 0.055, shY + 0.075, 0.91);
+
+  // Torso core half-width (mid-chest/waist)
+  const torsoPts = pts.filter(
+    (p) =>
+      p.y >= hipsY + 0.03 &&
+      p.y <= shY - 0.04 &&
+      Math.abs(p.x) < 0.21 &&
+      Math.abs(p.z) < 0.22,
+  );
+  const torsoHalfW = clamp(
+    quantile(
+      torsoPts.map((p) => Math.abs(p.x)),
+      0.85,
+      0.115,
+    ),
+    0.072,
+    0.17,
+  );
+
+  const levelZ = (y, def = 0) => {
+    const zs = slice(y, 0.032, (p) => Math.abs(p.x) < 0.14 && Math.abs(p.z) < 0.24).map(
+      (p) => p.z,
+    );
+    return clamp(robustMedian(zs, def), -0.075, 0.075);
+  };
+  const hipsZ = levelZ(hipsY, 0);
+  const spineZ = levelZ(spineY, hipsZ);
+  const chestZ = levelZ(chestY, hipsZ);
+  const neckZ = levelZ(neckY, chestZ);
+  const headZ = levelZ(headY, neckZ);
+
+  const headSlice = slice(headY, 0.045, (p) => Math.abs(p.x) < 0.24 && Math.abs(p.z) < 0.28);
+  const hipsSlice = slice(hipsY, 0.04, (p) => Math.abs(p.x) < 0.24 && Math.abs(p.z) < 0.26);
+  const headX = robustMedian(
+    headSlice.map((p) => p.x),
+    0,
+  );
+  const hipsX = robustMedian(
+    hipsSlice.map((p) => p.x),
+    0,
+  );
+  const headRawZ = robustMedian(
+    headSlice.map((p) => p.z),
+    chestZ,
+  );
+
+  // 3. Per-side Leg inference (Left s=+1, Right s=-1)
+  const legs = {};
+  for (const s of [1, -1]) {
+    const legPool = pts.filter(
+      (p) =>
+        s * p.x > 0.008 &&
+        s * p.x < 0.34 &&
+        p.y >= 0.01 &&
+        p.y <= hipJointY + 0.025 &&
+        Math.abs(p.z - hipsZ) < 0.26,
+    );
+    let anklePts = legPool.filter((p) => p.y >= 0.06 && p.y <= 0.145);
+    if (anklePts.length < 3) {
+      anklePts = legPool.filter((p) => p.y >= 0.02 && p.y <= 0.19);
+    }
+    const footX =
+      s *
+      clamp(
+        s *
+          robustMedian(
+            anklePts.map((p) => p.x),
+            s * 0.1,
+          ),
+        0.042,
+        0.23,
+      );
+    const footZ = clamp(
+      robustMedian(
+        anklePts.map((p) => p.z),
+        hipsZ,
+      ),
+      hipsZ - 0.16,
+      hipsZ + 0.16,
+    );
+
+    const kneeY = clamp(hipJointY * 0.56, 0.2, 0.31);
+    const kneePts = legPool.filter(
+      (p) => Math.abs(p.y - kneeY) <= 0.042 && Math.abs(p.x - footX) < 0.15,
+    );
+    const kneeX =
+      s *
+      clamp(
+        s *
+          robustMedian(
+            kneePts.map((p) => p.x),
+            footX * 0.86,
+          ),
+        0.04,
+        0.22,
+      );
+    const kneeZ = clamp(
+      robustMedian(
+        kneePts.map((p) => p.z),
+        (hipsZ + footZ) * 0.5 + 0.01,
+      ),
+      hipsZ - 0.14,
+      hipsZ + 0.16,
+    );
+
+    const thighTopPts = legPool.filter(
+      (p) =>
+        p.y >= hipJointY - 0.095 &&
+        p.y <= hipJointY - 0.01 &&
+        s * p.x < Math.max(torsoHalfW * 1.15, Math.abs(kneeX) + 0.06),
+    );
+    const hipX =
+      s *
+      clamp(
+        s *
+          robustMedian(
+            thighTopPts.map((p) => p.x),
+            s * Math.min(torsoHalfW * 0.65, Math.abs(footX) * 0.72),
+          ),
+        0.048,
+        0.138,
+      );
+    const hipZ = clamp(
+      robustMedian(
+        thighTopPts.map((p) => p.z),
+        hipsZ,
+      ),
+      hipsZ - 0.06,
+      hipsZ + 0.06,
+    );
+
+    const toePts = legPool.filter(
+      (p) => p.y <= 0.075 && Math.abs(p.x - footX) < 0.085,
+    );
+    const toeFrontZ = quantile(
+      toePts.map((p) => p.z),
+      0.9,
+      footZ + 0.072,
+    );
+    const toeZ = clamp(
+      Math.max(footZ + 0.052, toeFrontZ - 0.012),
+      footZ + 0.045,
+      footZ + 0.125,
+    );
+
+    const upLeg = V(hipX, hipJointY, hipZ);
+    const leg = V(kneeX, kneeY, kneeZ);
+    const foot = V(footX, 0.092, footZ);
+    const toe = V(footX, 0.042, toeZ);
+    const rawLen = upLeg.distanceTo(leg) + leg.distanceTo(foot);
+
+    legs[s] = {
+      upLeg,
+      leg,
+      foot,
+      toe,
+      rawLen,
+      pointCount: legPool.length,
+      ankleCount: anklePts.length,
+    };
+  }
+
+  // Limit asymmetric hip X and leg segment lengths
+  const avgHipAbs = (Math.abs(legs[1].upLeg.x) + Math.abs(legs[-1].upLeg.x)) * 0.5;
+  for (const s of [1, -1]) {
+    legs[s].upLeg.x =
+      s * clamp(Math.abs(legs[s].upLeg.x), avgHipAbs - 0.015, avgHipAbs + 0.015);
+  }
+  const thighL = legs[1].upLeg.distanceTo(legs[1].leg);
+  const thighR = legs[-1].upLeg.distanceTo(legs[-1].leg);
+  const maxThigh = Math.min(thighL, thighR) * 1.14;
+  const shinL = legs[1].leg.distanceTo(legs[1].foot);
+  const shinR = legs[-1].leg.distanceTo(legs[-1].foot);
+  const maxShin = Math.min(shinL, shinR) * 1.14;
+  for (const s of [1, -1]) {
+    const L = legs[s];
+    const dThigh = L.leg.clone().sub(L.upLeg);
+    const tLen = dThigh.length();
+    if (tLen > maxThigh && tLen > 1e-5) {
+      L.leg.copy(L.upLeg).addScaledVector(dThigh.normalize(), maxThigh);
+    }
+    const dShin = L.foot.clone().sub(L.leg);
+    const sLen = dShin.length();
+    if (sLen > maxShin && sLen > 1e-5) {
+      const prevFoot = L.foot.clone();
+      L.foot.copy(L.leg).addScaledVector(dShin.normalize(), maxShin);
+      L.toe.add(L.foot.clone().sub(prevFoot));
+    }
+  }
+
+  // 4. Per-side Arm inference with radial tracing & outlier rejection
+  const arms = {};
+  for (const s of [1, -1]) {
+    const sideChest = slice(
+      shY - 0.04,
+      0.045,
+      (p) => s * p.x > 0 && s * p.x < 0.22 && Math.abs(p.z - chestZ) < 0.2,
+    );
+    const chestSideW = clamp(
+      quantile(
+        sideChest.map((p) => s * p.x),
+        0.85,
+        torsoHalfW,
+      ),
+      0.085,
+      0.185,
+    );
+    const shX = s * clamp(chestSideW * 0.96, 0.098, 0.19);
+    const shPos = V(shX, shY, chestZ);
+
+    const legGuardX = Math.max(
+      Math.abs(legs[s].leg.x),
+      Math.abs(legs[s].foot.x),
+      torsoHalfW,
+    );
+    const armCandidates = pts.filter((p) => {
+      if (s * p.x <= Math.abs(shX) * 0.78) return false;
+      if (p.y < 0.18 || p.y > Math.min(1.05, shY + 0.3)) return false;
+      if (Math.abs(p.z - chestZ) > 0.32) return false;
+      if (p.y < hipJointY + 0.035 && s * p.x < legGuardX + 0.068) return false;
+      const d = p.distanceTo(shPos);
+      return d >= 0.03 && d <= 0.48;
+    });
+
+    const rings = [];
+    let prevPt = shPos.clone();
+    let prevDir = V(s * 0.75, -0.66, 0).normalize();
+    let gapCount = 0;
+    let propCut = false;
+
+    for (let r = 0.05; r <= 0.445; r += 0.035) {
+      let ringPts = armCandidates.filter(
+        (p) => Math.abs(p.distanceTo(shPos) - r) <= 0.026,
+      );
+      if (rings.length >= 1 && ringPts.length) {
+        const expPt = prevPt.clone().addScaledVector(prevDir, 0.035);
+        const near = ringPts.filter(
+          (p) => p.distanceTo(expPt) <= 0.125 || p.distanceTo(prevPt) <= 0.135,
+        );
+        if (near.length >= 2) ringPts = near;
+      }
+      if (ringPts.length < 3) {
+        gapCount++;
+        if (gapCount >= 2 && rings.length >= 2) break;
+        continue;
+      }
+      const c = robustCenter3(ringPts, prevPt);
+      const spread = median(
+        ringPts.map((p) => p.distanceTo(c)),
+        0,
+      );
+      if (rings.length >= 3 && spread > 0.105) {
+        propCut = true;
+        break;
+      }
+      rings.push({ r, center: c, count: ringPts.length, spread });
+      const stepVec = c
+        .clone()
+        .sub(rings.length > 1 ? rings[rings.length - 2].center : shPos);
+      if (stepVec.lengthSq() > 1e-6) prevDir = stepVec.normalize();
+      prevPt = c;
+      gapCount = 0;
+    }
+
+    const traced = rings.length >= 2;
+    let elbow;
+    let hand;
+    let handTip;
+    let reach = 0;
+
+    if (traced) {
+      reach = clamp(rings[rings.length - 1].r, 0.2, 0.42);
+      const sampleAt = (targetR) => {
+        const nodes = [{ r: 0, center: shPos }, ...rings];
+        for (let i = 1; i < nodes.length; i++) {
+          if (targetR <= nodes[i].r) {
+            const a = nodes[i - 1];
+            const b = nodes[i];
+            const t = clamp((targetR - a.r) / Math.max(1e-5, b.r - a.r), 0, 1);
+            return a.center.clone().lerp(b.center, t);
+          }
+        }
+        const last = nodes[nodes.length - 1];
+        const prev = nodes[nodes.length - 2];
+        const dir = last.center.clone().sub(prev.center).normalize();
+        return last.center.clone().addScaledVector(dir, targetR - last.r);
+      };
+      elbow = sampleAt(reach * 0.47);
+      hand = sampleAt(reach * 0.85);
+      handTip = sampleAt(reach * 1.0);
+    } else {
+      reach = 0;
+      elbow = V(shX + s * 0.11, shY - 0.13, chestZ);
+      hand = V(shX + s * 0.21, shY - 0.25, chestZ);
+      handTip = V(shX + s * 0.25, shY - 0.3, chestZ);
+    }
+
+    arms[s] = {
+      sh: shPos,
+      elbow,
+      hand,
+      handTip,
+      ringsCount: rings.length,
+      reach,
+      traced,
+      propCut,
+    };
+  }
+
+  // Limit asymmetric shoulder X and arm lengths (prevents prop inflation on one side!)
+  const avgShAbs = (Math.abs(arms[1].sh.x) + Math.abs(arms[-1].sh.x)) * 0.5;
+  for (const s of [1, -1]) {
+    const newShX = s * clamp(Math.abs(arms[s].sh.x), avgShAbs - 0.02, avgShAbs + 0.02);
+    arms[s].sh.x = newShX;
+  }
+
+  // Mirror fallback if exactly one arm was completely obscured by a shield/prop
+  if (arms[1].traced !== arms[-1].traced) {
+    const goodS = arms[1].traced ? 1 : -1;
+    const badS = -goodS;
+    const g = arms[goodS];
+    const b = arms[badS];
+    const relE = g.elbow.clone().sub(g.sh);
+    const relH = g.hand.clone().sub(g.sh);
+    const relT = g.handTip.clone().sub(g.sh);
+    b.elbow = b.sh.clone().add(V(-relE.x, relE.y, relE.z));
+    b.hand = b.sh.clone().add(V(-relH.x, relH.y, relH.z));
+    b.handTip = b.sh.clone().add(V(-relT.x, relT.y, relT.z));
+    b.reach = g.reach;
+  }
+
+  const segLen = (a) => a.sh.distanceTo(a.elbow) + a.elbow.distanceTo(a.hand);
+  const armLenL = segLen(arms[1]);
+  const armLenR = segLen(arms[-1]);
+  const minArmLen = clamp(Math.min(armLenL, armLenR), 0.19, 0.36);
+  const maxAllowedArm = minArmLen * 1.18;
+
+  for (const s of [1, -1]) {
+    const a = arms[s];
+    let dUpper = a.elbow.clone().sub(a.sh);
+    let dFore = a.hand.clone().sub(a.elbow);
+    let dTip = a.handTip.clone().sub(a.hand);
+    let uLen = clamp(dUpper.length(), 0.095, 0.21);
+    let fLen = clamp(dFore.length(), 0.09, 0.2);
+    const total = uLen + fLen;
+    if (total > maxAllowedArm) {
+      const k = maxAllowedArm / total;
+      uLen *= k;
+      fLen *= k;
+    }
+    if (dUpper.lengthSq() < 1e-6) dUpper = V(s * 0.65, -0.76, 0);
+    if (dFore.lengthSq() < 1e-6) dFore = dUpper.clone();
+    if (dTip.lengthSq() < 1e-6) dTip = dFore.clone();
+    a.elbow.copy(a.sh).addScaledVector(dUpper.normalize(), uLen);
+    a.hand.copy(a.elbow).addScaledVector(dFore.normalize(), fLen);
+    a.handTip.copy(a.hand).addScaledVector(dTip.normalize(), clamp(dTip.length(), 0.04, 0.075));
+    a.finalLen = uLen + fLen;
+  }
+
+  // 5. Pose Reliability Assessment
+  const reasons = [];
+  if (!(coreWidthRatio >= 0.09 && coreWidthRatio <= 1.35)) {
+    reasons.push("Karakter oranları dik duran insansı yapıya uymuyor.");
+  }
+  if (Math.abs(headX - hipsX) > 0.16 || Math.abs(headRawZ - hipsZ) > 0.24) {
+    reasons.push("Karakter gövdesi aşırı eğik veya yan yatmış görünüyor.");
+  }
+  if (legs[1].pointCount < 6 || legs[-1].pointCount < 6) {
+    reasons.push("Her iki bacak ayrı ayrı tespit edilemedi.");
+  }
+  if (legs[1].foot.x - legs[-1].foot.x < 0.035) {
+    reasons.push("Bacaklar birbirinden yeterince ayrık değil.");
+  }
+  if (Math.abs((legs[1].foot.x + legs[-1].foot.x) * 0.5) > 0.18) {
+    reasons.push("Bacaklar gövde eksenine göre aşırı kayık duruyor.");
+  }
+  if (
+    legs[1].leg.y >= legs[1].upLeg.y - 0.04 ||
+    legs[-1].leg.y >= legs[-1].upLeg.y - 0.04
+  ) {
+    reasons.push("Diz eklemleri normal ayakta duruş aralığında değil.");
+  }
+  if (!arms[1].traced && !arms[-1].traced) {
+    reasons.push("Kollar gövdeden yeterince ayrık değil; açık kollu dik bir poz kullan.");
+  }
+  if (
+    legs[1].pointCount >= 6 &&
+    legs[-1].pointCount >= 6 &&
+    Math.abs(legs[1].rawLen - legs[-1].rawLen) > 0.18
+  ) {
+    reasons.push("Bacak boyları aşırı asimetrik (çömelme veya tek ayak pozu olabilir).");
+  }
+
+  const reliable = reasons.length === 0;
+  const warning = reliable
+    ? ""
+    : "Poz otomatik koşu ve iskelet için güvenilir bulunmadı: " +
+      reasons.join(" ") +
+      " Bozuk koşu animasyonu oluşmaması için orijinal model korundu.";
+
+  const joints = {
+    Hips: V(0, hipsY, hipsZ),
+    Spine: V(0, spineY, spineZ),
+    Chest: V(0, chestY, chestZ),
+    Neck: V(0, neckY, neckZ),
+    Head: V(0, headY, headZ),
+    LeftUpperArm: arms[1].sh.clone(),
+    LeftForeArm: arms[1].elbow.clone(),
+    LeftHand: arms[1].hand.clone(),
+    LeftUpLeg: legs[1].upLeg.clone(),
+    LeftLeg: legs[1].leg.clone(),
+    LeftFoot: legs[1].foot.clone(),
+    LeftToeBase: legs[1].toe.clone(),
+    RightUpperArm: arms[-1].sh.clone(),
+    RightForeArm: arms[-1].elbow.clone(),
+    RightHand: arms[-1].hand.clone(),
+    RightUpLeg: legs[-1].upLeg.clone(),
+    RightLeg: legs[-1].leg.clone(),
+    RightFoot: legs[-1].foot.clone(),
+    RightToeBase: legs[-1].toe.clone(),
+  };
+
+  return {
+    reliable,
+    reasons,
+    warning,
+    H,
+    cx,
+    cz,
+    yMin,
+    yMax,
+    pts,
+    torsoHalfW,
+    crotchY,
+    hipJointY,
+    shY,
+    chestZ,
+    legs,
+    arms,
+    joints,
+    propLock: ["left", "right"].includes(opts.propLock) ? opts.propLock : "none",
+  };
+}
+
+const JOINT_HIERARCHY = [
+  ["Hips", null],
+  ["Spine", "Hips"],
+  ["Chest", "Spine"],
+  ["Neck", "Chest"],
+  ["Head", "Neck"],
+  ["LeftUpperArm", "Chest"],
+  ["LeftForeArm", "LeftUpperArm"],
+  ["LeftHand", "LeftForeArm"],
+  ["LeftUpLeg", "Hips"],
+  ["LeftLeg", "LeftUpLeg"],
+  ["LeftFoot", "LeftLeg"],
+  ["LeftToeBase", "LeftFoot"],
+  ["RightUpperArm", "Chest"],
+  ["RightForeArm", "RightUpperArm"],
+  ["RightHand", "RightForeArm"],
+  ["RightUpLeg", "Hips"],
+  ["RightLeg", "RightUpLeg"],
+  ["RightFoot", "RightLeg"],
+  ["RightToeBase", "RightFoot"],
+];
+
+function buildRigAndAnimations(doc, buf, scene, analysis) {
+  const { H, cx, cz, yMin, joints, propLock } = analysis;
+  const skin = doc.createSkin("OEMK");
+  const bones = [];
+  const by = {};
+
+  function acc(type, arr) {
+    return doc.createAccessor().setType(type).setArray(arr).setBuffer(buf);
+  }
+
+  for (const [name, parent] of JOINT_HIERARCHY) {
+    const v = joints[name].clone();
+    const pos = V(v.x * H + cx, v.y * H + yMin, v.z * H + cz);
+    const b = doc.createNode(name);
+    const par = parent ? by[parent] : null;
     b.setTranslation(
       pos
         .clone()
@@ -139,111 +883,76 @@ export async function rig(src, dst) {
     by[name] = entry;
     skin.addJoint(b);
   }
-  add("Hips", null, 0, 0.46, torso);
-  add("Spine", "Hips", 0, 0.525, torso);
-  add("Chest", "Spine", 0, sh - 0.07, torso);
-  add("Neck", "Chest", 0, sh + 0.042, torso);
-  add("Head", "Neck", 0, sh + 0.08, torso);
-  for (const s of [1, -1]) {
-    const k = s > 0 ? "Left" : "Right";
-    add(k + "UpperArm", "Chest", s * sx, sh, torso);
-    add(k + "ForeArm", k + "UpperArm", s * ex, ey, torso);
-    add(
-      k + "Hand",
-      k + "ForeArm",
-      s * w * 0.827,
-      hand + (sh - hand) * 0.14,
-      torso,
-    );
-    add(k + "UpLeg", "Hips", s * hip, 0.45, legZ);
-    add(k + "Leg", k + "UpLeg", s * (ankle * 0.83), 0.268, legZ + 0.009);
-    add(k + "Foot", k + "Leg", s * ankle, 0.096, legZ);
-    add(k + "ToeBase", k + "Foot", s * ankle, 0.047, legZ + 0.068);
-  }
-  function acc(type, arr) {
-    return d.createAccessor().setType(type).setArray(arr).setBuffer(buf);
-  }
+
   const mats = bones.flatMap((o) =>
     new Matrix4().makeTranslation(-o.pos.x, -o.pos.y, -o.pos.z).toArray(),
   );
   skin
     .setSkeleton(by.Hips.b)
     .setInverseBindMatrices(acc("MAT4", new Float32Array(mats)));
-  node.setSkin(skin);
-  const segs = [];
-  function segment(a, b, rad) {
-    let u = by[a].v,
-      v = typeof b === "string" ? by[b].v : b;
-    segs.push({ a: u, ab: v.clone().sub(u), i: by[a].i, name: a, rad });
-  }
-  segment("Hips", "Spine", 0.079);
-  segment("Spine", "Chest", 0.086);
-  segment("Chest", "Neck", 0.11);
-  segment("Neck", "Head", 0.042);
-  segment("Head", V(0, 1, torso), 0.133);
+
+  // Compute bind-angle compensation quaternions (reference pose -> normalized moving pose)
+  const DOWN = V(0, -1, 0);
+  const comp = {};
   for (const s of [1, -1]) {
     const k = s > 0 ? "Left" : "Right";
-    segment(k + "UpperArm", k + "ForeArm", 0.062);
-    segment(k + "ForeArm", k + "Hand", 0.058);
-    segment(k + "Hand", V(s * w, hand - 0.04, torso), 0.061);
-    segment(k + "UpLeg", k + "Leg", 0.065);
-    segment(k + "Leg", k + "Foot", 0.063);
-    segment(k + "Foot", k + "ToeBase", 0.078);
-    segment(k + "ToeBase", V(s * ankle, 0.035, legZ + 0.16), 0.05);
+    const uUpLeg = by[k + "Leg"].v.clone().sub(by[k + "UpLeg"].v).normalize();
+    const uLeg = by[k + "Foot"].v.clone().sub(by[k + "Leg"].v).normalize();
+    const uFoot = by[k + "ToeBase"].v.clone().sub(by[k + "Foot"].v).normalize();
+    const uUpArm = by[k + "ForeArm"].v
+      .clone()
+      .sub(by[k + "UpperArm"].v)
+      .normalize();
+    const uForeArm = by[k + "Hand"].v
+      .clone()
+      .sub(by[k + "ForeArm"].v)
+      .normalize();
+
+    const footHoriz = Math.hypot(uFoot.x, uFoot.z);
+    const uFootRef =
+      footHoriz > 1e-4
+        ? V(0, uFoot.y, footHoriz).normalize()
+        : V(0, -0.35, 0.937).normalize();
+
+    const qUpLeg = safeUnitQuat(uUpLeg, DOWN, V(0, 0, s));
+    const qLeg = safeUnitQuat(uLeg, DOWN, V(0, 0, s));
+    const qFoot = safeUnitQuat(uFoot, uFootRef, V(0, 1, 0));
+    const qUpArm = safeUnitQuat(uUpArm, DOWN, V(0, 0, -s));
+    const qForeArm = safeUnitQuat(uForeArm, DOWN, V(0, 0, -s));
+
+    comp[k] = {
+      qUpLeg,
+      qUpLegInv: qUpLeg.clone().invert(),
+      qLeg,
+      qLegInv: qLeg.clone().invert(),
+      qFoot,
+      qUpArm,
+      qUpArmInv: qUpArm.clone().invert(),
+      qForeArm,
+      qForeArmInv: qForeArm.clone().invert(),
+      qHand: qForeArm.clone(),
+    };
   }
-  let idx = 0;
-  for (const p of ps) {
-    const len = p.getAttribute("POSITION").getCount(),
-      joints = new Uint8Array(len * 4),
-      weights = new Float32Array(len * 4);
-    for (let i = 0; i < len; i++) {
-      const pt = points[idx++],
-        ax = Math.abs(pt.x),
-        y = pt.y;
-      const list = [];
-      for (const { a, ab, i: j, name, rad } of segs) {
-        if (
-          (name.startsWith("Left") && pt.x < 0) ||
-          (name.startsWith("Right") && pt.x >= 0)
-        )
-          continue;
-        const arm = /Arm|Hand/.test(name),
-          leg = /Leg|Foot|Toe/.test(name);
-        if (arm && (ax < sx * 0.52 || y > sh + 0.12 || y < hand - 0.145))
-          continue;
-        if (leg && y > 0.526) continue;
-        if (!arm && !leg && y < 0.31) continue;
-        const diff = pt.clone().sub(a);
-        const t = clamp(diff.dot(ab) / ab.lengthSq(), 0, 1);
-        diff.addScaledVector(ab, -t);
-        let cost = diff.lengthSq() / (0.76 + rad * 3);
-        if (name === "Head" && y > sh + 0.065) cost *= 0.23;
-        if (arm) {
-          const border = sx * 0.81 + clamp((sh - y) * 0.38, 0, 0.066);
-          cost = cost * 0.73 + clamp((border - ax) * 0.35, -0.007, 0.035);
-        }
-        if (leg && y < 0.425) cost *= 0.61;
-        list.push([cost, j]);
-      }
-      list.sort((a, b) => a[0] - b[0]);
-      let sum = 0;
-      const smooth = y > 0.5 && ax > 0.075 ? 0.00185 : 0.0008;
-      for (let j = 0; j < Math.min(4, list.length); j++) {
-        joints[i * 4 + j] = list[j][1];
-        sum += weights[i * 4 + j] = Math.exp(
-          (list[0][0] - list[j][0]) / smooth,
-        );
-      }
-      for (let j = 0; j < 4; j++) {
-        weights[i * 4 + j] /= sum;
-        if (!weights[i * 4 + j]) joints[i * 4 + j] = 0;
-      }
-    }
-    p.setAttribute("JOINTS_0", acc("VEC4", joints)).setAttribute(
-      "WEIGHTS_0",
-      acc("VEC4", weights),
-    );
+
+  // Ground-contact lift when splayed legs straighten to vertical
+  let groundLift = 0;
+  for (const s of [1, -1]) {
+    const k = s > 0 ? "Left" : "Right";
+    const straightLen =
+      by[k + "UpLeg"].v.distanceTo(by[k + "Leg"].v) +
+      by[k + "Leg"].v.distanceTo(by[k + "Foot"].v);
+    const bindDrop = by[k + "UpLeg"].v.y - by[k + "Foot"].v.y;
+    groundLift = Math.max(groundLift, clamp(straightLen - bindDrop, 0, 0.055));
   }
+
+  const eQ = (x = 0, y = 0, z = 0) =>
+    new Quaternion().setFromEuler(new Euler(x, y, z, "YXZ"));
+
+  const lockSide = propLock === "left" ? 1 : propLock === "right" ? -1 : 0;
+  const waveSide = lockSide === 1 ? -1 : 1;
+  const attackSide = lockSide === 1 ? 1 : -1;
+
+  const clipNames = [];
   for (const [name, duration] of [
     ["Idle", 3],
     ["Walk", 1.08],
@@ -251,14 +960,15 @@ export async function rig(src, dst) {
     ["Wave", 2.4],
     ["Attack", 1.1],
   ]) {
-    const anim = d.createAnimation(name),
-      N = 48,
-      times = acc(
-        "SCALAR",
-        Float32Array.from({ length: N + 1 }, (_, i) => (i * duration) / N),
-      );
+    clipNames.push(name);
+    const anim = doc.createAnimation(name);
+    const N = 48;
+    const times = acc(
+      "SCALAR",
+      Float32Array.from({ length: N + 1 }, (_, i) => (i * duration) / N),
+    );
     const channel = (joint, path, out) => {
-      const samp = d
+      const samp = doc
         .createAnimationSampler()
         .setInput(times)
         .setOutput(
@@ -268,85 +978,867 @@ export async function rig(src, dst) {
       anim
         .addSampler(samp)
         .addChannel(
-          d
+          doc
             .createAnimationChannel()
             .setTargetNode(by[joint].b)
             .setTargetPath(path)
             .setSampler(samp),
         );
     };
-    const run = name === "Run",
-      moving = run || name === "Walk",
-      data = {},
-      trans = [];
-    function rot(b, x = 0, y = 0, z = 0) {
-      (data[b] ??= []).push(
-        ...new Quaternion().setFromEuler(new Euler(x, y, z, "YXZ")).toArray(),
-      );
-    }
+
+    const run = name === "Run";
+    const moving = run || name === "Walk";
+    const data = {};
+    const prevQ = {};
+    const trans = [];
+
+    const pushQ = (joint, q) => {
+      const out = q.clone().normalize();
+      const prev = prevQ[joint];
+      if (prev && prev.dot(out) < 0) {
+        out.set(-out.x, -out.y, -out.z, -out.w);
+      }
+      prevQ[joint] = out;
+      (data[joint] ??= []).push(out.x, out.y, out.z, out.w);
+    };
+
     for (let i = 0; i <= N; i++) {
-      const f = i / N,
-        t = f * 2 * Math.PI,
-        c = Math.cos(t),
-        sn = Math.sin(t),
-        attack = name === "Attack" ? Math.sin(Math.PI * f) ** 4 : 0,
-        wave =
-          name === "Wave" ? Math.min(1, Math.sin(Math.PI * f) * 2) ** 2 : 0;
-      let pos = by.Hips.pos.clone();
+      const f = i / N;
+      const t = f * 2 * Math.PI;
+      const c = Math.cos(t);
+      const sn = Math.sin(t);
+      const attack = name === "Attack" ? Math.sin(Math.PI * f) ** 4 : 0;
+      const wave =
+        name === "Wave" ? Math.min(1, Math.sin(Math.PI * f) * 2) ** 2 : 0;
+
+      const pos = by.Hips.pos.clone();
       pos.y +=
-        H * (moving ? (run ? 0.045 : 0.017) * sn * sn - 0.008 : 0.004 * sn);
-      pos.x += H * (moving ? 0.013 * sn : 0);
-      trans.push(...pos.toArray());
-      rot(
+        H *
+        (groundLift +
+          (moving ? (run ? 0.042 : 0.016) * sn * sn - 0.008 : 0.004 * sn));
+      pos.x += H * (moving ? 0.011 * sn : 0);
+      trans.push(pos.x, pos.y, pos.z);
+
+      pushQ(
         "Hips",
-        run ? 0.11 : 0,
-        moving ? 0.095 * c : 0,
-        moving ? 0.035 * sn : 0,
+        eQ(run ? 0.1 : 0, moving ? 0.085 * c : 0, moving ? 0.03 * sn : 0),
       );
-      rot("Spine", attack * 0.18, attack * -0.36, 0);
-      rot("Chest", 0.018 * sn, moving ? -0.21 * c : 0.036 * sn, -wave * 0.075);
-      rot(
+      pushQ(
+        "Spine",
+        eQ(attack * 0.16, attack * -0.34 * (-attackSide), 0),
+      );
+      pushQ(
+        "Chest",
+        eQ(
+          0.016 * sn,
+          moving ? -0.19 * c : 0.032 * sn,
+          -wave * 0.07 * waveSide,
+        ),
+      );
+      pushQ("Neck", eQ(0, 0, 0));
+      pushQ(
         "Head",
-        -0.022 * sn - (run ? 0.09 : 0),
-        moving ? 0.085 * c : 0.09 * sn,
-        wave * 0.08,
+        eQ(
+          -0.02 * sn - (run ? 0.08 : 0),
+          moving ? 0.075 * c : 0.08 * sn,
+          wave * 0.075 * waveSide,
+        ),
       );
+
       for (const s of [1, -1]) {
-        const k = s > 0 ? "Left" : "Right",
-          ph = c * s,
-          lift = Math.max(0, -sn * s);
-        const a = s < 0 ? attack : 0,
-          v = s > 0 ? wave : 0;
-        rot(
-          k + "UpLeg",
+        const k = s > 0 ? "Left" : "Right";
+        const cm = comp[k];
+        const ph = c * s;
+        const lift = Math.max(0, -sn * s);
+        const a = s === attackSide ? attack : 0;
+        const v = s === waveSide ? wave : 0;
+        const isLocked = s === lockSide;
+
+        // Legs: canonical sagittal pose composed over bind-angle compensation
+        const qUpLegAnim = eQ(
           moving
-            ? -(run ? 0.69 : 0.42) * ph - (run ? 0.46 : 0.23) * lift
+            ? -(run ? 0.68 : 0.41) * ph - (run ? 0.44 : 0.22) * lift
             : -0.04 * attack,
           0,
           0,
         );
-        rot(
+        const qLegAnim = eQ(
+          moving ? (run ? 1.08 : 0.54) * lift + 0.045 : attack * 0.18,
+          0,
+          0,
+        );
+        const qFootAnim = eQ(moving ? -0.42 * lift + 0.18 * ph : 0, 0, 0);
+
+        pushQ(k + "UpLeg", qUpLegAnim.clone().multiply(cm.qUpLeg));
+        pushQ(
           k + "Leg",
-          moving ? (run ? 1.12 : 0.55) * lift + 0.045 : attack * 0.2,
+          cm.qUpLegInv.clone().multiply(qLegAnim).multiply(cm.qLeg),
         );
-        rot(k + "Foot", moving ? -0.45 * lift + 0.19 * ph : 0);
-        rot(
-          k + "UpperArm",
-          (moving ? (run ? 0.79 : 0.45) * ph : 0.028 * sn) - 1.45 * a,
+        pushQ(
+          k + "Foot",
+          cm.qLegInv.clone().multiply(qFootAnim).multiply(cm.qFoot),
+        );
+
+        // Arms: canonical relaxed/swinging pose composed over bind-angle compensation
+        // Positive s*z moves straight-down (0,-1,0) outward away from torso!
+        const swingScale = isLocked ? 0.52 : 1.0;
+        const armOut = moving ? 0.17 : 0.21;
+        const qUpArmAnim = eQ(
+          (moving ? (run ? 0.76 : 0.43) * ph * swingScale : 0.025 * sn) -
+            1.42 * a -
+            0.22 * v,
           0,
-          s * (-0.19 + v * 1.08 + a * 0.27),
+          s * (armOut + v * 2.15 + a * 0.14 + (isLocked ? 0.07 : 0)),
         );
-        rot(
+        const qForeArmAnim = eQ(
+          (isLocked
+            ? -(run ? 0.85 : 0.42)
+            : -(run ? 0.94 : moving ? 0.28 : 0.14)) -
+            (isLocked ? 0.02 : 0.07) * sn -
+            0.42 * a,
+          0,
+          s * v * (0.45 + 0.32 * Math.sin(t * 3)),
+        );
+        const qHandAnim = isLocked
+          ? new Quaternion()
+          : eQ(0, 0.08 * sn, s * v * 0.24 * Math.sin(t * 3));
+
+        pushQ(k + "UpperArm", qUpArmAnim.clone().multiply(cm.qUpArm));
+        pushQ(
           k + "ForeArm",
-          -(run ? 0.96 : 0.16) - 0.08 * sn - 0.45 * a,
-          0,
-          s * v * (1.47 + 0.31 * Math.sin(t * 3)),
+          cm.qUpArmInv.clone().multiply(qForeArmAnim).multiply(cm.qForeArm),
         );
-        rot(k + "Hand", 0, 0.09 * sn, s * v * 0.27 * Math.sin(t * 3));
+        pushQ(
+          k + "Hand",
+          cm.qForeArmInv.clone().multiply(qHandAnim).multiply(cm.qHand),
+        );
       }
     }
+
     channel("Hips", "translation", trans);
     for (const [k, arr] of Object.entries(data)) channel(k, "rotation", arr);
   }
+
+  return { skin, bones, by, comp, clipNames, acc };
+}
+
+function buildBoneProxyGeometry(bindPositions, pairs) {
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of bindPositions) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  const skelScale = Math.max(maxY - minY, maxX - minX, maxZ - minZ, 0.1);
+  const jr = clamp(skelScale * 0.016, 0.004, 0.05);
+
+  const positions = [];
+  const normals = [];
+  const joints = [];
+  const weights = [];
+  const indices = [];
+
+  const pushTri = (a, b, c, jointIdx) => {
+    const ab = b.clone().sub(a);
+    const ac = c.clone().sub(a);
+    const n = ab.cross(ac);
+    if (n.lengthSq() > 1e-12) n.normalize();
+    else n.set(0, 1, 0);
+    const base = positions.length / 3;
+    for (const v of [a, b, c]) {
+      positions.push(v.x, v.y, v.z);
+      normals.push(n.x, n.y, n.z);
+      joints.push(jointIdx, 0, 0, 0);
+      weights.push(1, 0, 0, 0);
+    }
+    indices.push(base, base + 1, base + 2);
+  };
+
+  // Octahedral bone prisms along each parent->child segment
+  for (const [pi, ci] of pairs) {
+    const a = bindPositions[pi];
+    const b = bindPositions[ci];
+    if (!a || !b) continue;
+    const dir = b.clone().sub(a);
+    const len = dir.length();
+    if (len < 1e-5) continue;
+    const dn = dir.clone().divideScalar(len);
+    const ref = Math.abs(dn.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0);
+    const u = ref.clone().cross(dn).normalize();
+    const v = dn.clone().cross(u).normalize();
+    const m = a.clone().addScaledVector(dn, len * 0.22);
+    const r = clamp(len * 0.135, jr * 0.72, skelScale * 0.032);
+    const p0 = m.clone().addScaledVector(u, r);
+    const p1 = m.clone().addScaledVector(v, r);
+    const p2 = m.clone().addScaledVector(u, -r);
+    const p3 = m.clone().addScaledVector(v, -r);
+    pushTri(a, p1, p0, pi);
+    pushTri(a, p2, p1, pi);
+    pushTri(a, p3, p2, pi);
+    pushTri(a, p0, p3, pi);
+    pushTri(b, p0, p1, pi);
+    pushTri(b, p1, p2, pi);
+    pushTri(b, p2, p3, pi);
+    pushTri(b, p3, p0, pi);
+  }
+
+  // Joint markers (octahedra) so every joint and leaf tip is clearly visible
+  for (let ji = 0; ji < bindPositions.length; ji++) {
+    const c = bindPositions[ji];
+    if (!c) continue;
+    const px = c.clone().add(V(jr, 0, 0));
+    const nx = c.clone().add(V(-jr, 0, 0));
+    const py = c.clone().add(V(0, jr, 0));
+    const ny = c.clone().add(V(0, -jr, 0));
+    const pz = c.clone().add(V(0, 0, jr));
+    const nz = c.clone().add(V(0, 0, -jr));
+    pushTri(py, px, pz, ji);
+    pushTri(py, pz, nx, ji);
+    pushTri(py, nx, nz, ji);
+    pushTri(py, nz, px, ji);
+    pushTri(ny, pz, px, ji);
+    pushTri(ny, nx, pz, ji);
+    pushTri(ny, nz, nx, ji);
+    pushTri(ny, px, nz, ji);
+  }
+
+  const vCount = positions.length / 3;
+  const jointArr =
+    bindPositions.length > 255
+      ? new Uint16Array(joints)
+      : new Uint8Array(joints);
+  const indexArr =
+    vCount > 65535 ? new Uint32Array(indices) : new Uint16Array(indices);
+
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    joints: jointArr,
+    weights: new Float32Array(weights),
+    indices: indexArr,
+  };
+}
+
+function attachBoneProxyMesh(doc, buf, scene, skin, bindPositions, pairs, name = "SkeletonProxy") {
+  const geo = buildBoneProxyGeometry(bindPositions, pairs);
+  const acc = (type, arr) =>
+    doc.createAccessor().setType(type).setArray(arr).setBuffer(buf);
+  const mat = doc
+    .createMaterial("BoneProxy")
+    .setBaseColorFactor([0.16, 0.82, 0.72, 1])
+    .setMetallicFactor(0.15)
+    .setRoughnessFactor(0.35)
+    .setDoubleSided(true);
+  const prim = doc
+    .createPrimitive()
+    .setMode(4)
+    .setMaterial(mat)
+    .setAttribute("POSITION", acc("VEC3", geo.positions))
+    .setAttribute("NORMAL", acc("VEC3", geo.normals))
+    .setAttribute("JOINTS_0", acc("VEC4", geo.joints))
+    .setAttribute("WEIGHTS_0", acc("VEC4", geo.weights))
+    .setIndices(acc("SCALAR", geo.indices));
+  const mesh = doc.createMesh(name).addPrimitive(prim);
+  const node = doc
+    .createNode(name)
+    .setMesh(mesh)
+    .setSkin(skin)
+    .setExtras({ skeletonOnly: true });
+  scene.addChild(node);
+  return node;
+}
+
+async function writeGeneratedSkeletonGlb(dst, analysis) {
+  const doc = new Document();
+  const root = doc.getRoot();
+  const buf = doc.createBuffer("skeleton");
+  const scene = doc.createScene("SkeletonScene");
+  root.setDefaultScene(scene);
+  scene.setExtras({ skeletonOnly: true, preservedExisting: false });
+
+  const { skin, bones, by, clipNames } = buildRigAndAnimations(
+    doc,
+    buf,
+    scene,
+    analysis,
+  );
+  const bindPositions = bones.map((b) => b.pos.clone());
+  const pairs = [];
+  for (const b of bones) {
+    if (b.parent && by[b.parent]) pairs.push([by[b.parent].i, b.i]);
+  }
+  attachBoneProxyMesh(doc, buf, scene, skin, bindPositions, pairs);
+  await io.write(dst, doc);
+  return {
+    applied: true,
+    skipped: false,
+    preservedExisting: false,
+    jointCount: bones.length,
+    clipNames,
+    warning: "",
+  };
+}
+
+async function extractExistingSkeletonDoc(origDoc, dst) {
+  const origRoot = origDoc.getRoot();
+  const origSkins = origRoot.listSkins();
+  const origAnims = origRoot.listAnimations();
+
+  const keepSet = new Set();
+  const addAncestors = (node) => {
+    let cur = node;
+    while (cur) {
+      if (keepSet.has(cur)) break;
+      keepSet.add(cur);
+      cur = cur.getParentNode();
+    }
+  };
+
+  for (const skin of origSkins) {
+    for (const j of skin.listJoints()) addAncestors(j);
+    if (skin.getSkeleton()) addAncestors(skin.getSkeleton());
+  }
+  for (const anim of origAnims) {
+    for (const ch of anim.listChannels()) {
+      const target = ch.getTargetNode();
+      const path = ch.getTargetPath();
+      if (target && path !== "weights") addAncestors(target);
+    }
+  }
+
+  const doc = new Document();
+  const root = doc.getRoot();
+  const buf = doc.createBuffer("skeleton");
+  const scene = doc.createScene("SkeletonScene");
+  root.setDefaultScene(scene);
+  scene.setExtras({ skeletonOnly: true, preservedExisting: true });
+
+  const acc = (type, arr, normalized = false) => {
+    const a = doc.createAccessor().setType(type).setArray(arr).setBuffer(buf);
+    if (normalized) a.setNormalized(true);
+    return a;
+  };
+
+  const nodeMap = new Map();
+  for (const origNode of keepSet) {
+    const nn = doc.createNode(origNode.getName());
+    nn.setTranslation([...origNode.getTranslation()]);
+    nn.setRotation([...origNode.getRotation()]);
+    nn.setScale([...origNode.getScale()]);
+    const ex = origNode.getExtras();
+    if (ex && Object.keys(ex).length) nn.setExtras({ ...ex });
+    nodeMap.set(origNode, nn);
+  }
+  for (const [origNode, nn] of nodeMap) {
+    const par = origNode.getParentNode();
+    if (par && nodeMap.has(par)) nodeMap.get(par).addChild(nn);
+    else scene.addChild(nn);
+  }
+
+  let totalJoints = 0;
+  for (let sIdx = 0; sIdx < origSkins.length; sIdx++) {
+    const origSkin = origSkins[sIdx];
+    const newSkin = doc.createSkin(origSkin.getName() || "Skeleton" + sIdx);
+    const origJoints = origSkin.listJoints();
+    totalJoints += origJoints.length;
+
+    const jointIdxMap = new Map();
+    for (let i = 0; i < origJoints.length; i++) {
+      const j = origJoints[i];
+      jointIdxMap.set(j, i);
+      newSkin.addJoint(nodeMap.get(j));
+    }
+    if (origSkin.getSkeleton() && nodeMap.has(origSkin.getSkeleton())) {
+      newSkin.setSkeleton(nodeMap.get(origSkin.getSkeleton()));
+    } else if (origJoints.length) {
+      newSkin.setSkeleton(nodeMap.get(origJoints[0]));
+    }
+
+    const origIbm = origSkin.getInverseBindMatrices();
+    let ibmArr;
+    if (origIbm?.getArray()?.length === origJoints.length * 16) {
+      ibmArr = new Float32Array(origIbm.getArray());
+    } else {
+      ibmArr = new Float32Array(origJoints.length * 16);
+      const m = new Matrix4();
+      for (let i = 0; i < origJoints.length; i++) {
+        m.fromArray(origJoints[i].getWorldMatrix()).invert();
+        ibmArr.set(m.toArray(), i * 16);
+      }
+    }
+    newSkin.setInverseBindMatrices(acc("MAT4", ibmArr));
+
+    const bindPositions = [];
+    const m = new Matrix4();
+    for (let i = 0; i < origJoints.length; i++) {
+      m.fromArray(ibmArr, i * 16);
+      if (Math.abs(m.determinant()) > 1e-10) {
+        m.invert();
+        bindPositions.push(new Vector3().setFromMatrixPosition(m));
+      } else {
+        const wm = new Matrix4().fromArray(origJoints[i].getWorldMatrix());
+        bindPositions.push(new Vector3().setFromMatrixPosition(wm));
+      }
+    }
+    const pairs = [];
+    for (let i = 0; i < origJoints.length; i++) {
+      const par = origJoints[i].getParentNode();
+      if (par && jointIdxMap.has(par)) {
+        pairs.push([jointIdxMap.get(par), i]);
+      }
+    }
+    attachBoneProxyMesh(
+      doc,
+      buf,
+      scene,
+      newSkin,
+      bindPositions,
+      pairs,
+      origSkins.length > 1 ? "SkeletonProxy_" + sIdx : "SkeletonProxy",
+    );
+  }
+
+  // Fallback if an animated GLB has hierarchy animations without a Skin
+  if (!origSkins.length && nodeMap.size) {
+    const nodesArr = [...keepSet];
+    const idxMap = new Map(nodesArr.map((n, i) => [n, i]));
+    const fallbackSkin = doc.createSkin("AnimatedHierarchy");
+    const ibmArr = new Float32Array(nodesArr.length * 16);
+    const bindPositions = [];
+    const m = new Matrix4();
+    for (let i = 0; i < nodesArr.length; i++) {
+      fallbackSkin.addJoint(nodeMap.get(nodesArr[i]));
+      m.fromArray(nodesArr[i].getWorldMatrix());
+      bindPositions.push(new Vector3().setFromMatrixPosition(m));
+      m.invert();
+      ibmArr.set(m.toArray(), i * 16);
+    }
+    fallbackSkin
+      .setSkeleton(nodeMap.get(nodesArr[0]))
+      .setInverseBindMatrices(acc("MAT4", ibmArr));
+    const pairs = [];
+    for (let i = 0; i < nodesArr.length; i++) {
+      const par = nodesArr[i].getParentNode();
+      if (par && idxMap.has(par)) pairs.push([idxMap.get(par), i]);
+    }
+    attachBoneProxyMesh(doc, buf, scene, fallbackSkin, bindPositions, pairs);
+    totalJoints = nodesArr.length;
+  }
+
+  const clipNames = [];
+  for (const origAnim of origAnims) {
+    const newAnim = doc.createAnimation(origAnim.getName());
+    const samplerMap = new Map();
+    let chCount = 0;
+    for (const ch of origAnim.listChannels()) {
+      const target = ch.getTargetNode();
+      const path = ch.getTargetPath();
+      if (!target || !nodeMap.has(target) || path === "weights") continue;
+      const origSamp = ch.getSampler();
+      const inA = origSamp?.getInput();
+      const outA = origSamp?.getOutput();
+      if (!inA?.getArray() || !outA?.getArray()) continue;
+      if (!samplerMap.has(origSamp)) {
+        const inArr = inA.getArray().slice();
+        const outArr = outA.getArray().slice();
+        const newSamp = doc
+          .createAnimationSampler()
+          .setInput(acc(inA.getType(), inArr, inA.getNormalized()))
+          .setOutput(acc(outA.getType(), outArr, outA.getNormalized()))
+          .setInterpolation(origSamp.getInterpolation());
+        newAnim.addSampler(newSamp);
+        samplerMap.set(origSamp, newSamp);
+      }
+      newAnim.addChannel(
+        doc
+          .createAnimationChannel()
+          .setTargetNode(nodeMap.get(target))
+          .setTargetPath(path)
+          .setSampler(samplerMap.get(origSamp)),
+      );
+      chCount++;
+    }
+    if (chCount > 0) clipNames.push(origAnim.getName());
+    else newAnim.dispose();
+  }
+
+  await io.write(dst, doc);
+  return {
+    applied: true,
+    skipped: false,
+    preservedExisting: true,
+    jointCount: totalJoints,
+    clipNames,
+    warning: "",
+  };
+}
+
+export async function extractSkeleton(src, dst, opts = {}) {
+  const doc = await readDoc(src);
+  const root = doc.getRoot();
+  if (root.listSkins().length || root.listAnimations().length) {
+    return extractExistingSkeletonDoc(doc, dst);
+  }
+  const analysis = analyzeCharacter(doc, opts);
+  if (!analysis.reliable) {
+    return {
+      applied: false,
+      skipped: true,
+      preservedExisting: false,
+      warning: analysis.warning,
+      reasons: analysis.reasons,
+      jointCount: 0,
+      clipNames: [],
+    };
+  }
+  return writeGeneratedSkeletonGlb(dst, analysis);
+}
+
+export async function rig(src, dst, opts = {}) {
+  const d = await readDoc(src);
+  const r = d.getRoot();
+
+  // Preserve existing rig & animations if already skinned
+  if (r.listSkins().length || r.listAnimations().length) {
+    if (src !== dst) await copyFile(src, dst);
+    let skeletonWritten = false;
+    if (opts.skeletonDst) {
+      await extractExistingSkeletonDoc(d, opts.skeletonDst);
+      skeletonWritten = true;
+    }
+    const jointCount = r
+      .listSkins()
+      .reduce((n, s) => n + s.listJoints().length, 0);
+    const clipNames = r.listAnimations().map((a) => a.getName());
+    return {
+      applied: true,
+      skipped: false,
+      preservedExisting: true,
+      warning:
+        "Model zaten iskelet/animasyon içeriyor; mevcut rig ve animasyonlar korundu.",
+      reasons: [],
+      jointCount,
+      clipNames,
+      propLockedVertices: 0,
+      skeletonWritten,
+    };
+  }
+
+  const analysis = analyzeCharacter(d, opts);
+  if (!analysis.reliable) {
+    if (opts.keepOriginalOnUnreliable !== false && src !== dst) {
+      await copyFile(src, dst);
+    }
+    return {
+      applied: false,
+      skipped: true,
+      preservedExisting: false,
+      warning: analysis.warning,
+      reasons: analysis.reasons,
+      jointCount: 0,
+      clipNames: [],
+      propLockedVertices: 0,
+      skeletonWritten: false,
+    };
+  }
+
+  const buf = r.listBuffers()[0] || d.createBuffer();
+  const scene = r.listScenes()[0];
+  const meshNodes = r.listNodes().filter((n) => n.getMesh());
+  if (!meshNodes.length) {
+    throw Error("Modelde işlenebilir üçgen yüzey bulunamadı.");
+  }
+
+  // Bake world transforms into single mesh node if not already baked
+  const node = meshNodes[0];
+  const primaryMesh = node.getMesh();
+  const worlds = meshNodes.map((mn) => mn.getWorldMatrix());
+  for (let idx = 0; idx < meshNodes.length; idx++) {
+    const mn = meshNodes[idx];
+    const m = mn.getMesh();
+    const wArr = worlds[idx];
+    const isIdentity =
+      Math.abs(wArr[0] - 1) < 1e-6 &&
+      Math.abs(wArr[5] - 1) < 1e-6 &&
+      Math.abs(wArr[10] - 1) < 1e-6 &&
+      Math.abs(wArr[15] - 1) < 1e-6 &&
+      Math.abs(wArr[12]) < 1e-6 &&
+      Math.abs(wArr[13]) < 1e-6 &&
+      Math.abs(wArr[14]) < 1e-6;
+    for (const p of [...m.listPrimitives()]) {
+      if (!isIdentity) transformPrimitive(p, wArr);
+      if (mn !== node) {
+        m.removePrimitive(p);
+        primaryMesh.addPrimitive(p);
+      }
+    }
+  }
+  node.getParentNode()?.removeChild(node);
+  scene.addChild(node);
+  node.setMatrix(new Matrix4().toArray());
+  for (let idx = 1; idx < meshNodes.length; idx++) {
+    const mn = meshNodes[idx];
+    const m = mn.getMesh();
+    mn.setMesh(null);
+    if (!mn.listChildren().length) mn.dispose();
+    if (m && m !== primaryMesh) m.dispose();
+  }
+
+  const ps = primaryMesh.listPrimitives();
+  const { skin, bones, by, clipNames, acc } = buildRigAndAnimations(
+    d,
+    buf,
+    scene,
+    analysis,
+  );
+  node.setSkin(skin);
+
+  // Build capsule segments using per-side inferred joints
+  const {
+    H,
+    cx,
+    cz,
+    yMin,
+    torsoHalfW,
+    crotchY,
+    hipJointY,
+    shY,
+    chestZ,
+    arms,
+    legs,
+    propLock,
+  } = analysis;
+
+  const segs = [];
+  function segment(a, b, rad) {
+    const u = by[a].v;
+    const v = typeof b === "string" ? by[b].v : b;
+    segs.push({ a: u, ab: v.clone().sub(u), i: by[a].i, name: a, rad });
+  }
+  segment("Hips", "Spine", 0.079);
+  segment("Spine", "Chest", 0.086);
+  segment("Chest", "Neck", 0.11);
+  segment("Neck", "Head", 0.042);
+  segment("Head", V(0, 1.0, by.Head.v.z), 0.13);
+
+  const armBounds = {};
+  for (const s of [1, -1]) {
+    const k = s > 0 ? "Left" : "Right";
+    const a = arms[s];
+    const L = legs[s];
+    segment(k + "UpperArm", k + "ForeArm", 0.06);
+    segment(k + "ForeArm", k + "Hand", 0.055);
+    segment(k + "Hand", a.handTip, 0.058);
+    segment(k + "UpLeg", k + "Leg", 0.065);
+    segment(k + "Leg", k + "Foot", 0.062);
+    segment(k + "Foot", k + "ToeBase", 0.075);
+    segment(
+      k + "ToeBase",
+      V(L.toe.x, 0.032, L.toe.z + 0.085),
+      0.048,
+    );
+    const ys = [a.sh.y, a.elbow.y, a.hand.y, a.handTip.y];
+    armBounds[s] = {
+      shXAbs: Math.abs(a.sh.x),
+      minY: Math.min(...ys) - 0.135,
+      maxY: Math.max(...ys) + 0.135,
+      legOuterX: Math.max(Math.abs(L.leg.x), Math.abs(L.foot.x), torsoHalfW),
+    };
+  }
+
+  // Hand Prop Lock setup
+  const lockS = propLock === "left" ? 1 : propLock === "right" ? -1 : 0;
+  const lockK = lockS > 0 ? "Left" : lockS < 0 ? "Right" : "";
+  const lockHandIdx = lockS ? by[lockK + "Hand"].i : -1;
+  const lockArm = lockS ? arms[lockS] : null;
+  const lockLeg = lockS ? legs[lockS] : null;
+  let propLockedVertices = 0;
+
+  function isLockedPropPoint(pt) {
+    if (!lockS) return false;
+    const sideX = lockS * pt.x;
+    if (sideX <= Math.abs(lockArm.sh.x) * 0.62) {
+      // Allow forward/back protruding prop only if still on locked side
+      if (!(sideX > 0.01 && Math.abs(pt.z - chestZ) > 0.2)) return false;
+    }
+    // Protect torso + head core
+    if (
+      Math.abs(pt.x) < torsoHalfW * 1.08 &&
+      Math.abs(pt.z - chestZ) < 0.15 &&
+      pt.y > crotchY - 0.03
+    ) {
+      return false;
+    }
+    // Protect locked-side leg and chunky boots from ever binding to the hand prop lock
+    const lockLegOuterX = Math.max(
+      Math.abs(lockLeg.leg.x),
+      Math.abs(lockLeg.foot.x),
+      torsoHalfW,
+    );
+    if (
+      pt.y < hipJointY + 0.04 &&
+      (distToSeg(pt, lockLeg.upLeg, lockLeg.leg) < 0.125 ||
+        distToSeg(pt, lockLeg.leg, lockLeg.foot) < 0.125 ||
+        (pt.y < 0.22 &&
+          (distToSeg(pt, lockLeg.foot, lockLeg.toe) < 0.145 ||
+            sideX < lockLegOuterX + 0.13)))
+    ) {
+      return false;
+    }
+    // Protect upper arm and proximal forearm (leave wrist/hand & beyond eligible)
+    const dUpper = distToSeg(pt, lockArm.sh, lockArm.elbow);
+    const dFore = distToSeg(pt, lockArm.elbow, lockArm.hand);
+    const foreVec = lockArm.hand.clone().sub(lockArm.elbow);
+    const foreLenSq = foreVec.lengthSq();
+    const tFore =
+      foreLenSq > 1e-10
+        ? pt.clone().sub(lockArm.elbow).dot(foreVec) / foreLenSq
+        : 0;
+    const dToHand = pt.distanceTo(lockArm.hand);
+    if (dUpper < 0.068 && dToHand > 0.055) return false;
+    if (tFore < 0.88 && dFore < 0.056 && dToHand > 0.045) return false;
+
+    // Trigger rigid hand lock if outside arm reach (above lower legs or laterally clear), outside body lateral envelope, protruding in Z, or right at hand
+    const clearOfLegs =
+      pt.y >= Math.min(lockArm.hand.y, hipJointY) - 0.12 ||
+      sideX > lockLegOuterX + 0.13;
+    const beyondReach =
+      clearOfLegs && pt.distanceTo(lockArm.sh) > lockArm.finalLen * 0.88;
+    const outsideLateral =
+      sideX > lockLegOuterX + 0.095 &&
+      pt.y < lockArm.sh.y + 0.28 &&
+      (pt.y >= 0.22 || sideX > lockLegOuterX + 0.15);
+    const protrudingZ =
+      Math.abs(pt.z - chestZ) > 0.175 &&
+      sideX > torsoHalfW * 0.65 &&
+      pt.y >= hipJointY - 0.05;
+    const nearHand = dToHand < 0.095;
+    return beyondReach || outsideLateral || protrudingZ || nearHand;
+  }
+
+  for (const p of ps) {
+    const posAttr = p.getAttribute("POSITION");
+    const len = posAttr.getCount();
+    const jointsArr = new Uint8Array(len * 4);
+    const weightsArr = new Float32Array(len * 4);
+
+    for (let i = 0; i < len; i++) {
+      const [wx, wy, wz] = posAttr.getElement(i, []);
+      const pt = V((wx - cx) / H, (wy - yMin) / H, (wz - cz) / H);
+      const ax = Math.abs(pt.x);
+      const y = pt.y;
+
+      if (isLockedPropPoint(pt)) {
+        jointsArr[i * 4] = lockHandIdx;
+        weightsArr[i * 4] = 1;
+        propLockedVertices++;
+        continue;
+      }
+
+      const ptSide = pt.x >= 0 ? 1 : -1;
+      const abSide = armBounds[ptSide];
+      const list = [];
+
+      for (const { a, ab, i: j, name, rad } of segs) {
+        const isLeft = name.startsWith("Left");
+        const isRight = name.startsWith("Right");
+        if ((isLeft && pt.x < 0) || (isRight && pt.x >= 0)) continue;
+        const arm = /Arm|Hand/.test(name);
+        const leg = /Leg|Foot|Toe/.test(name);
+        if (
+          arm &&
+          (ax < abSide.shXAbs * 0.52 || y > abSide.maxY || y < abSide.minY)
+        ) {
+          continue;
+        }
+        if (leg && (y > hipJointY + 0.075 || ax > abSide.legOuterX + 0.14)) {
+          continue;
+        }
+        if (!arm && !leg && y < crotchY - 0.12) continue;
+
+        const diff = pt.clone().sub(a);
+        const abLenSq = ab.lengthSq();
+        const t = abLenSq > 1e-10 ? clamp(diff.dot(ab) / abLenSq, 0, 1) : 0;
+        diff.addScaledVector(ab, -t);
+        let cost = diff.lengthSq() / (0.76 + rad * 3);
+        if (name === "Head" && y > shY + 0.065 && ax < 0.19) cost *= 0.23;
+        if (name === "Head" && ax > 0.2) cost *= 4.0;
+        if (arm) {
+          const border =
+            abSide.shXAbs * 0.81 + clamp((shY - y) * 0.38, 0, 0.066);
+          cost = cost * 0.73 + clamp((border - ax) * 0.35, -0.007, 0.035);
+        }
+        if (leg && y < crotchY) cost *= 0.61;
+        list.push([cost, j]);
+      }
+
+      if (!list.length) {
+        // Fallback for extreme outlier vertices far outside body envelope: bind to nearest hand/hips
+        const handNode = by[(pt.x >= 0 ? "Left" : "Right") + "Hand"];
+        jointsArr[i * 4] = handNode.i;
+        weightsArr[i * 4] = 1;
+        continue;
+      }
+
+      list.sort((a, b) => a[0] - b[0]);
+      let sum = 0;
+      const smooth = y > 0.5 && ax > 0.075 ? 0.00185 : 0.0008;
+      for (let j = 0; j < Math.min(4, list.length); j++) {
+        jointsArr[i * 4 + j] = list[j][1];
+        sum += weightsArr[i * 4 + j] = Math.exp(
+          (list[0][0] - list[j][0]) / smooth,
+        );
+      }
+      for (let j = 0; j < 4; j++) {
+        weightsArr[i * 4 + j] /= sum || 1;
+        if (!weightsArr[i * 4 + j]) jointsArr[i * 4 + j] = 0;
+      }
+    }
+
+    p.setAttribute("JOINTS_0", acc("VEC4", jointsArr)).setAttribute(
+      "WEIGHTS_0",
+      acc("VEC4", weightsArr),
+    );
+  }
+
   await io.write(dst, d);
+
+  let skeletonWritten = false;
+  if (opts.skeletonDst) {
+    await writeGeneratedSkeletonGlb(opts.skeletonDst, analysis);
+    skeletonWritten = true;
+  }
+
+  return {
+    applied: true,
+    skipped: false,
+    preservedExisting: false,
+    warning: "",
+    reasons: [],
+    jointCount: bones.length,
+    clipNames,
+    propLockedVertices,
+    skeletonWritten,
+    metrics: {
+      H,
+      cx,
+      cz,
+      armLenLeft: arms[1].finalLen,
+      armLenRight: arms[-1].finalLen,
+      legLenLeft:
+        by.LeftUpLeg.v.distanceTo(by.LeftLeg.v) +
+        by.LeftLeg.v.distanceTo(by.LeftFoot.v),
+      legLenRight:
+        by.RightUpLeg.v.distanceTo(by.RightLeg.v) +
+        by.RightLeg.v.distanceTo(by.RightFoot.v),
+    },
+  };
 }
