@@ -376,7 +376,8 @@ function chooseKind(k) {
   )
     $("mode").value = "both";
   $("budget").value =
-    { gear: 24000, accessory: 12000, building: 48000 }[k] || 24000;
+    { gear: 64000, accessory: 24000, building: 120000, character: 64000 }[k] ||
+    64000;
   settings();
   if (k === "character" && currentHasBones && !currentIsSkeletonOnly) {
     $("arenaBtn").hidden = false;
@@ -532,7 +533,8 @@ async function upload(fileOrList) {
   $("label").textContent = "Görsel / GLB değiştir";
   $("example").textContent = prep.orig.slice(0, 22);
   $("name").value = prep.name;
-  if ($("engine").value === "base") $("engine").value = "cpu";
+  if ($("engine").value === "base")
+    $("engine").value = state.gpu ? "gpu" : "cpu";
   settings();
 
   // Queue any additional selected images for batch generation
@@ -837,8 +839,9 @@ const view = $("view"),
     alpha: true,
     preserveDrawingBuffer: true,
   });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.8));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2.5));
 view.prepend(renderer.domElement);
+const maxAniso = renderer.capabilities.getMaxAnisotropy();
 const world = new T.Scene(),
   cam = new T.PerspectiveCamera(32, 1, 0.01, 60),
   controls = new OrbitControls(cam, renderer.domElement);
@@ -848,17 +851,23 @@ controls.maxDistance = 11;
 controls.minDistance = 0.45;
 controls.maxPolarAngle = Math.PI * 0.83;
 renderer.toneMapping = T.NeutralToneMapping;
-renderer.toneMappingExposure = 0.98;
+renderer.toneMappingExposure = 1.04;
 const env = new RoomEnvironment(),
   pm = new T.PMREMGenerator(renderer);
 world.environment = pm.fromScene(env, 0.04).texture;
-world.environmentIntensity = 0.48;
+world.environmentIntensity = 0.68;
 env.dispose();
 pm.dispose();
-world.add(new T.HemisphereLight(0xffffff, 0xffebdd, 0.86));
-const key = new T.DirectionalLight(0xfff5eb, 1.23);
-key.position.set(3, 5, 4);
+world.add(new T.HemisphereLight(0xffffff, 0xe8eef5, 0.62));
+const key = new T.DirectionalLight(0xfff7ee, 1.38);
+key.position.set(3.2, 5.4, 4.2);
 world.add(key);
+const rim = new T.DirectionalLight(0xcfe8ff, 0.78);
+rim.position.set(-3.6, 3.8, -4.2);
+world.add(rim);
+const fill = new T.DirectionalLight(0xf3f7ff, 0.42);
+fill.position.set(-3.2, 1.9, 2.8);
+world.add(fill);
 const grid = new T.GridHelper(20, 100, 0x62b2be, 0x70adc1);
 grid.material.transparent = true;
 grid.material.opacity = 0.22;
@@ -1293,6 +1302,26 @@ async function load(name) {
       faces +=
         (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
       if (o.isSkinnedMesh) o.skeleton.bones.forEach((b) => bones.add(b));
+      const mats = Array.isArray(o.material)
+        ? o.material
+        : o.material
+          ? [o.material]
+          : [];
+      for (const mat of mats) {
+        for (const k of [
+          "map",
+          "normalMap",
+          "roughnessMap",
+          "metalnessMap",
+          "emissiveMap",
+          "aoMap",
+        ]) {
+          if (mat[k]?.isTexture) {
+            mat[k].anisotropy = maxAniso;
+            mat[k].needsUpdate = true;
+          }
+        }
+      }
     }
     if (o.isBone) bones.add(o);
   });
@@ -1584,6 +1613,7 @@ $("quit").onclick = async () => {
 };
 hardware();
 sync(await api("state"));
+if (!state.gpu && $("engine").value === "gpu") $("engine").value = "cpu";
 settings();
 await load(state.files.includes("Ev.glb") ? "Ev.glb" : state.files[0]);
 if (state.job.busy) follow();

@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## v1.4.0 · 21 Aralık 2026
+
+- **TRELLIS.2 1024 Geometri + 2K/4K PBR Netlik Profili**: Diskte kurulu `shape_flow_1024.gguf` ve `tex_flow_1024.gguf` (4× daha yüksek DINOv3@1024 görsel çözümleme) etkinleştirildi. GPU kurulu bilgisayarlarda **TRELLIS.2 · GPU PBR** varsayılan motor olarak seçilir; 4 kademe profil eklendi (**Hızlı 512/1K**, **Dengeli 512/2K**, **Yüksek 1024/2K**, **Ultra 1024 + 4K PBR**).
+- **UV Dikişlerini Koruyan Sadeleştirme (`motion.mjs` `optimize`)**: PBR UV dokulu modellerde doku kenarlarını bulanıklaştıran `weld()` + `lockBorder: false` hatası düzeltildi (`lockBorder: true`, `error: 0.0012`); hedef üçgen seçeneklerine **64.000 · Yüksek Netlik** (yeni varsayılan) ve **120.000 · Stüdyo** eklendi.
+- **Stüdyo Kalitesinde 3D Önizleme (`app.js`)**: Tüm PBR dokularında maksimum anizotropik filtreleme (`maxAnisotropy`), 2.5× yüksek DPI çizimi ve 3 noktalı stüdyo aydınlatması (ana + soğuk kenar + dolgu ışığı) eklendi.
+- **Canlı 1024 İlerleme Takibi**: `trellis-cli` `[1..7/7]` ve `[flow] n/m` çıktıları anlık yüzde çubuğuna bağlandı.
+
 ## v1.3.0 · 21 Aralık 2026
 
 - **Canlı WASD Karakter Deneme Sahnesi (`Studio/web/arena.js`)**: Karakter seçildiğinde veya üretildiğinde otomatik açılan, her zaman tutarlı **Hasar Botu** (can barı, vurma tepkisi, geri sekme, hasar sayısı ve otomatik yenilenme), **Zıplama Engeli**, **2 kademeli Zıplama Platformu** ve **Çömelme Kapısı** eklendi. Ev, aksesuar, ekipman, logo ve yazılarda otomatik kapanır ve görünmez.

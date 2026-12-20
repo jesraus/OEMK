@@ -70,11 +70,12 @@ Otomatik iskeletleyici gövde eksenini ham sınır kutusundan değil, gövde/bac
 
 ## Hız ve Kalite İyileştirmeleri
 
-- **Görsel ön-işleme (`Studio/preprocess.mjs`)**: Şeffaf görsellerde boş kenarları kırpıp özneyi kare çerçevede ortalar; aşırı büyük fotoğrafları hızlı ölçekler.
-- **TripoSR / Modelado profilleri**: **Hızlı** (`192`, ~2,5× daha hızlı taslak), **Dengeli** (`256`) ve **Yüksek** (`384 --step 1`); şeffaf/2D-temizlenmiş görsellerde otomatik `--keep-background`.
-- **TRELLIS.2 CUDA profilleri**: `--fa-fast` (F16 K/V hızlı FlashAttention), çok çekirdekli `--threads`, **Hızlı** modda `--steps 8 --box-uv` (~%40 daha hızlı), **Dengeli** (`12` adım `xatlas`) ve **Yüksek** (`16` adım `2K` atlas).
+- **TRELLIS.2 1024 Netlik & 2K/4K PBR**: GPU bulunan sistemlerde varsayılan motor **TRELLIS.2 · GPU PBR** olarak açılır; **Yüksek (`--res 1024 --atlas 2048`)** ve **Ultra (`--res 1024 --tex-res 1024 --atlas 4096 --steps 16`)** profilleri `shape_flow_1024` / `tex_flow_1024` (DINOv3@1024) ile Meshy/Tripo seviyesinde keskin geometri ve PBR doku üretir.
+- **UV Dikişi Korumalı Sadeleştirme (`Studio/motion.mjs`)**: Dokulu modellerde `lockBorder: true` ve `error: 0.0012` ile UV sınırları korunur; varsayılan bütçe **64.000** üçgen (veya **120.000 / Orijinali koru**) olarak yükseltildi.
+- **Stüdyo 3D Önizleme**: Tüm PBR haritalarında maksimum anizotropik filtreleme (`maxAnisotropy`) ve 3 noktalı stüdyo aydınlatması.
+- **Görsel ön-işleme (`Studio/preprocess.mjs`)**: Şeffaf görsellerde boş kenarları kırpıp özneyi kare çerçevede ortalar; yüksek profillerde 1536 px çözünürlüğe kadar keskinliği korur.
+- **TripoSR / Modelado profilleri**: **Hızlı** (`192`), **Dengeli** (`256`) ve **Yüksek** (`384 --step 1 --smooth 1`); şeffaf/2D-temizlenmiş görsellerde otomatik `--keep-background`.
 - **SkinTokens CPU**: `skin-build.sh` içinde `-O3 -march=native` + `nproc` çekirdekli yerel derleme ve çalıştırmada `--postprocess` ağırlık temizleme.
-- **Hızlı iskelet ağırlıklandırma (`Studio/motion.mjs`)**: Sıfır bellek ayırmalı skaler ağırlık döngüsü.
 
 Ayrıntılı kurulum için [KURULUM.md](KURULUM.md), esinlenilen tüm açık kaynak projeler ve lisanslar için [KAYNAKLAR.md](KAYNAKLAR.md) ile uygulama içindeki **ⓘ Açık Kaynak** penceresine bak.
 

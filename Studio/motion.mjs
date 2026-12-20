@@ -182,19 +182,21 @@ export async function optimize(src, dst, budget) {
       (p.getIndices()?.getCount() ?? p.getAttribute("POSITION").getCount()) / 3,
     0,
   );
+  const hasUV = ps.some((p) => Boolean(p.getAttribute("TEXCOORD_0")));
   if (budget && count > budget) {
     await MeshoptSimplifier.ready;
-    await doc.transform(
-      weld(),
+    const ops = [
+      ...(hasUV ? [] : [weld()]),
       simplify({
         simplifier: MeshoptSimplifier,
         ratio: budget / count,
-        error: 0.004,
-        lockBorder: false,
+        error: hasUV ? 0.0012 : 0.0025,
+        lockBorder: hasUV,
       }),
       dedup(),
       prune(),
-    );
+    ];
+    await doc.transform(...ops);
   }
   await io.write(dst, doc);
 }

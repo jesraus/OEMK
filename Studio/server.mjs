@@ -123,19 +123,26 @@ function run(exe, args, cwd = process.cwd(), stage = false) {
         if (m) {
           const step = +m[1],
             total = +m[2];
-          job.percent = Math.min(82, Math.round(12 + (step / total) * 70));
+          job.percent = Math.min(82, Math.round(10 + (step / total) * 72));
           job.stage =
             "TRELLIS.2 · " +
             [
               "",
               "Görsel hazırlanıyor",
-              "Görsel analiz ediliyor",
-              "Hacim oluşturuluyor",
-              "Şekil işleniyor",
+              "Görsel analiz ediliyor (DINOv3)",
+              "3B yapı oluşturuluyor",
+              "Yüksek çözünürlüklü şekil işleniyor",
               "Yüzey çıkarılıyor",
-              "Doku üretiliyor",
-              "GLB kaydediliyor",
+              "PBR doku üretiliyor",
+              "UV haritası ve GLB kaydediliyor",
             ][step];
+        }
+        let fm = l.match(/\[flow\][^\d]*(\d+)\/(\d+)/);
+        if (fm) {
+          const fs = +fm[1],
+            ft = Math.max(1, +fm[2]);
+          const base = job.percent || 20;
+          job.percent = Math.min(82, Math.max(base, Math.round(base + (fs / ft) * 8)));
         }
         if (/Encoding/.test(l)) {
           job.stage = "TripoSR · Görsel kodlanıyor";
@@ -187,7 +194,7 @@ async function generate(data) {
           knee: Number(data.jointAdjust.knee) || 0,
         }
       : {};
-  const preset = ["fast", "normal", "high"].includes(data.preset)
+  const preset = ["fast", "normal", "high", "ultra"].includes(data.preset)
     ? data.preset
     : data.high
       ? "high"
@@ -226,33 +233,58 @@ async function generate(data) {
     const prepImg = join(dir, "prepared.png");
     const prep = await prepareInputImage(rawImg, prepImg, {
       forcePreMatted: Boolean(data.cleaned),
-      maxSize: preset === "high" ? 1280 : preset === "fast" ? 768 : 1024,
+      maxSize:
+        preset === "ultra" || preset === "high"
+          ? 1536
+          : preset === "fast"
+            ? 768
+            : 1024,
     });
     const img = prep.path;
     const threadCount = String(Math.max(2, cpus().length));
     if (engine === "gpu") {
-      job.stage = "TRELLIS.2 · GPU hazırlanıyor";
+      const has1024 =
+        fs.existsSync(resolve("engines/trellis-models/shape_flow_1024.gguf")) &&
+        fs.existsSync(resolve("engines/trellis-models/tex_flow_1024.gguf"));
+      const use1024 = has1024 && (preset === "high" || preset === "ultra");
+      job.stage = use1024
+        ? "TRELLIS.2 · 1024 Yüksek Netlik GPU hazırlanıyor"
+        : "TRELLIS.2 · GPU hazırlanıyor";
       const trellisArgs = [
         img,
         glb,
         "--models",
         resolve("engines/trellis-models"),
         "--res",
-        "512",
+        use1024 ? "1024" : "512",
         "--require-gpu",
-        "--fa-fast",
         "--threads",
         threadCount,
         "--steps",
-        preset === "fast" ? "8" : preset === "high" ? "16" : "12",
+        preset === "fast"
+          ? "8"
+          : preset === "ultra"
+            ? "16"
+            : preset === "high"
+              ? "12"
+              : "12",
         "--atlas",
-        preset === "high" ? "2048" : "1024",
-        "--tex-res",
-        "512",
+        preset === "ultra"
+          ? "4096"
+          : preset === "fast"
+            ? "1024"
+            : "2048",
         "--webp",
         "off",
       ];
-      if (preset === "fast") trellisArgs.push("--box-uv");
+      if (preset === "ultra" && use1024) {
+        trellisArgs.push("--tex-res", "1024");
+      } else if (!use1024) {
+        trellisArgs.push("--tex-res", "512");
+      }
+      if (preset === "fast") {
+        trellisArgs.push("--box-uv", "--fa-fast");
+      }
       await run(
         resolve("engines/trellis/trellis-cli.exe"),
         trellisArgs,
@@ -260,7 +292,7 @@ async function generate(data) {
         true,
       );
     } else {
-      job.stage = "TripoSR · Hızlandırılmış üretim hazırlanıyor";
+      job.stage = "TripoSR · İşlemci hazırlanıyor";
       const modeladoArgs = [
         "object",
         img,
@@ -271,11 +303,15 @@ async function generate(data) {
         "--models",
         resolve("engines/tripo"),
         "--resolution",
-        preset === "fast" ? "192" : preset === "high" ? "384" : "256",
+        preset === "fast"
+          ? "192"
+          : preset === "high" || preset === "ultra"
+            ? "384"
+            : "256",
         "--step",
-        preset === "high" ? "1" : "2",
+        preset === "high" || preset === "ultra" ? "1" : "2",
         "--smooth",
-        preset === "fast" ? "1" : "2",
+        preset === "high" || preset === "ultra" ? "1" : "2",
       ];
       if (prep.preMatted) modeladoArgs.push("--keep-background");
       await run(
@@ -288,9 +324,9 @@ async function generate(data) {
   } else fs.copyFileSync(model(source), glb);
 
   const rawBudget = Number(data.budget);
-  const budget = [12000, 24000, 48000, 0].includes(rawBudget)
+  const budget = [12000, 24000, 48000, 64000, 120000, 0].includes(rawBudget)
     ? rawBudget
-    : 24000;
+    : 64000;
 
   // 1. Original unmodified GLB (skip optimize; optional prop remove/detach if requested)
   if (mode === "original") {
@@ -663,7 +699,7 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.3.0",
+            version: "1.4.0",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),

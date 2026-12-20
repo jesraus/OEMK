@@ -87,16 +87,19 @@
         <label>Model adı<input id="name" value="Ev" maxlength="36" /></label>
         <label id="engineLabel"
           >Üretim motoru<select id="engine">
-            <option value="cpu">TripoSR · İşlemci</option>
-            <option value="gpu">TRELLIS.2 · Ekran kartı</option>
+            <option value="gpu">TRELLIS.2 · GPU PBR (En Net · Önerilen)</option>
+            <option value="cpu">TripoSR · Hızlı CPU (Taslak)</option>
             <option value="base">Açık modeli işle</option>
           </select></label
         >
         <label id="qualityLabel"
-          >Hız / Kalite<select id="quality">
-            <option value="fast">Hızlı · Taslak (192 / 8 adım)</option>
-            <option selected value="normal">Dengeli · Standart (256 / 12 adım)</option>
-            <option value="high">Yüksek · Detaylı (384 / 16 adım)</option>
+          >Netlik / Hız Profili<select id="quality">
+            <option value="fast">Hızlı · 512 / 1K (~50 sn)</option>
+            <option value="normal">Dengeli · 512 / 2K PBR (~1.5 dk)</option>
+            <option selected value="high">
+              Yüksek · 1024 / 2K Netlik (~5 dk)
+            </option>
+            <option value="ultra">Ultra · 1024 + 4K Stüdyo (~8 dk)</option>
           </select></label
         >
         <label id="accelerateWrap" class="check-row"
@@ -165,9 +168,11 @@
         <label id="budgetLabel"
           >Hedef üçgen sayısı<select id="budget">
             <option value="12000">12.000 · Mobil</option>
-            <option selected value="24000">24.000 · Dengeli</option>
+            <option value="24000">24.000 · Oyun</option>
             <option value="48000">48.000 · Detaylı</option>
-            <option value="0">Orijinali koru</option>
+            <option selected value="64000">64.000 · Yüksek Netlik</option>
+            <option value="120000">120.000 · Stüdyo</option>
+            <option value="0">Orijinali koru (En Net)</option>
           </select></label
         >
         <button class="primary" id="make">✦ &nbsp; Model üret</button>
