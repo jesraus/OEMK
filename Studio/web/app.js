@@ -45,14 +45,14 @@ $("help").onclick = () =>
 $("about").onclick = async () => {
   const info = await api("about").catch(() => ({
     name: "OEMK",
-    version: "1.4.2",
+    version: "1.5.0",
     license: "MIT",
     repo: "https://github.com/jesraus/OEMK",
     installDoc: "",
     sourcesDoc: "",
   }));
   dialog(
-    "OEMK " + (info.version || "1.4.2") + " · Tamamen Açık Kaynak",
+    "OEMK " + (info.version || "1.5.0") + " · Tamamen Açık Kaynak",
     "OEMK (MIT Lisansı) ücretsiz, çevrimdışı çalışan ve tamamen açık kaynaklı yerel 3D üretim atölyesidir.",
     "",
     true,
@@ -78,12 +78,12 @@ $("about").onclick = async () => {
         "",
         "Hiçbir ücretli bulut API, abonelik veya telemetri kullanmaz. Görsellerin ve 3D modellerin yalnızca kendi bilgisayarında işlenir.",
         "",
-        "OEMK 1.4 netlik, hız ve oyun iyileştirmeleri:",
-        "• TRELLIS.2 1024 + 2K/4K PBR: DINOv3@1024 ile 4× yüksek görsel çözümleme, BF16/F32 hassasiyet ve 4 kademe profil.",
-        "• PBR Doku Keskinleştirme & Otomatik Normal Map (preprocess.mjs): Üretilen dokulara kenar koruyucu keskinleştirme ve otomatik tangent-space normal haritası eklenir.",
-        "• UV Dikişi Korumalı Sadeleştirme (motion.mjs): lockBorder: true ve 64K/120K bütçelerle doku sınırları bozulmaz.",
-        "• Canlı WASD Deneme Sahnesi (arena.js): Sabit Hasar Botu, Zıplama Engeli, 2 kademeli Platform ve Çömelme Kapısı (yalnızca karakterlerde).",
-        "• 10 Oyun Animasyonu + 2D Sihirli Değnek & 3D Delik Kapatmalı Eşya Ayırma (-Props.glb + Three.js attachProp).",
+        "OEMK 1.5 netlik, malzeme stüdyosu ve oyun iyileştirmeleri:",
+        "• Yerel BiRefNet AI Arka Plan Silme: Üretim öncesi arka planı 1024-cascade yerel GPU modeliyle temizleyip görseli doğrulama.",
+        "• Tohum (Seed) + Detay Bağlılığı (Guidance) + Çoklu Aday Üretimi: Tek tıkla 2–3 farklı tohumla aday model üretme.",
+        "• Canlı PBR & Işık Stüdyosu: 4 hazır ışık ortamı, canlı keskinlik/normal/canlılık/roughness/metalness ayarı ve GLB’ye kalıcı kaydetme.",
+        "• Çoklu Format & Oyun Motorları: Tek tıkla OBJ, STL (3D baskı), otomatik LOD1/LOD2 paketi ve Mixamo/Unity Humanoid kemik adları.",
+        "• Canlı WASD Deneme Sahnesi + Silah/Eşya Soketi & 360° Video: Karakterin eline/sırtına canlı eşya takma ve 360° WebM video kaydı.",
       ].join("\n"),
     ],
     [
@@ -420,6 +420,9 @@ function settings() {
     for (let i = 0; i < 4; i++) qOpts[i].textContent = labelsByEngine[i];
   }
   $("accelerateWrap").hidden = flat() || $("engine").value !== "cpu";
+  $("trellisTune").hidden = flat() || $("engine").value !== "gpu";
+  $("bgRemoveBtn").hidden =
+    flat() || $("engine").value === "base" || !state.birefnet;
   $("cleanPropsBtn").hidden = !isChar || $("engine").value === "base";
   $("charSettings").hidden = !isChar;
   $("propLockLabel").hidden =
@@ -453,6 +456,35 @@ function settings() {
   info();
 }
 $("engine").onchange = $("mode").onchange = $("propLock").onchange = settings;
+$("randSeed").onclick = () => {
+  $("seed").value = String(Math.floor(100000 + Math.random() * 899999));
+};
+$("bgRemoveBtn").onclick = async () => {
+  const btn = $("bgRemoveBtn");
+  btn.disabled = true;
+  const oldTxt = btn.textContent;
+  btn.textContent = "⏳ BiRefNet arka planı siliyor…";
+  try {
+    let image = $("preview").src;
+    if (!image.startsWith("data:")) {
+      image = await read(await (await fetch(image)).blob());
+    }
+    const r = await api("bgremove", { image });
+    cleanedImage = true;
+    typed = false;
+    const curName = $("name").value.trim() || "Model";
+    custom = { src: r.image, name: curName };
+    $("preview").src = r.image;
+    $("example").textContent = "AI arka planı silindi";
+    toast(
+      "BiRefNet arka planı sildi (" + (r.elapsedMs / 1000).toFixed(1) + " sn)",
+    );
+    settings();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldTxt;
+  }
+};
 for (const [id, outId] of [
   ["adjSh", "adjShOut"],
   ["adjHip", "adjHipOut"],
@@ -888,6 +920,7 @@ world.environmentIntensity = 0.68;
 env.dispose();
 pm.dispose();
 world.add(new T.HemisphereLight(0xffffff, 0xe8eef5, 0.62));
+const hemi = world.children[world.children.length - 1];
 const key = new T.DirectionalLight(0xfff7ee, 1.38);
 key.position.set(3.2, 5.4, 4.2);
 world.add(key);
@@ -897,6 +930,106 @@ world.add(rim);
 const fill = new T.DirectionalLight(0xf3f7ff, 0.42);
 fill.position.set(-3.2, 1.9, 2.8);
 world.add(fill);
+function applyEnvPreset(preset) {
+  const cfg = {
+    studio: {
+      exp: 1.04,
+      envI: 0.68,
+      hemi: [0xffffff, 0xe8eef5, 0.62],
+      key: [0xfff7ee, 1.38],
+      rim: [0xcfe8ff, 0.78],
+      fill: [0xf3f7ff, 0.42],
+    },
+    daylight: {
+      exp: 1.18,
+      envI: 0.92,
+      hemi: [0xeaf6ff, 0xd8d3c8, 0.88],
+      key: [0xfff4d6, 1.85],
+      rim: [0xb9e3ff, 0.55],
+      fill: [0xffffff, 0.65],
+    },
+    rim: {
+      exp: 1.02,
+      envI: 0.42,
+      hemi: [0x9bb8d4, 0x1e2a36, 0.35],
+      key: [0xffe7c8, 1.65],
+      rim: [0x6ae8ff, 1.65],
+      fill: [0x8299b8, 0.28],
+    },
+    neon: {
+      exp: 1.06,
+      envI: 0.35,
+      hemi: [0x6b4eff, 0x0c2432, 0.52],
+      key: [0xff68c8, 1.45],
+      rim: [0x26ffe6, 1.75],
+      fill: [0x5882ff, 0.65],
+    },
+  }[preset] || null;
+  if (!cfg) return;
+  renderer.toneMappingExposure = cfg.exp;
+  world.environmentIntensity = cfg.envI;
+  hemi.color.setHex(cfg.hemi[0]);
+  hemi.groundColor.setHex(cfg.hemi[1]);
+  hemi.intensity = cfg.hemi[2];
+  key.color.setHex(cfg.key[0]);
+  key.intensity = cfg.key[1];
+  rim.color.setHex(cfg.rim[0]);
+  rim.intensity = cfg.rim[1];
+  fill.color.setHex(cfg.fill[0]);
+  fill.intensity = cfg.fill[1];
+}
+$("envPreset").onchange = () => applyEnvPreset($("envPreset").value);
+function applyLivePbrPreview() {
+  const sh = (+$("pbrSharp").value || 0) / 100;
+  const nm = (+$("pbrNorm").value || 0) / 100;
+  const st = (+$("pbrSat").value || 100) / 100;
+  const rg = (+$("pbrRough").value || 55) / 100;
+  const mt = (+$("pbrMetal").value || 0) / 100;
+  $("pbrSharpOut").textContent = sh.toFixed(1);
+  $("pbrNormOut").textContent = nm.toFixed(2);
+  $("pbrSatOut").textContent = st.toFixed(2);
+  $("pbrRoughOut").textContent = rg.toFixed(2);
+  $("pbrMetalOut").textContent = mt.toFixed(2);
+  if (!current) return;
+  current.traverse((o) => {
+    if (!o.isMesh || !o.material) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) {
+      if ("roughness" in m) m.roughness = rg;
+      if ("metalness" in m) m.metalness = mt;
+      if (m.normalMap && m.normalScale) m.normalScale.set(nm, nm);
+    }
+  });
+}
+for (const id of ["pbrSharp", "pbrNorm", "pbrSat", "pbrRough", "pbrMetal"]) {
+  $(id).oninput = applyLivePbrPreview;
+}
+$("savePbr").onclick = async () => {
+  if (!selected) return;
+  const btn = $("savePbr");
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "⏳ PBR doku & normal haritası yazılıyor…";
+  try {
+    const r = await api("retexture", {
+      file: selected,
+      sharpen: (+$("pbrSharp").value || 0) / 100,
+      normalStrength: Math.max(0.4, ((+$("pbrNorm").value || 0) / 100) * 2.6),
+      normalScale: (+$("pbrNorm").value || 0) / 100,
+      saturation: (+$("pbrSat").value || 100) / 100,
+      contrast: 1 + (((+$("pbrSat").value || 100) - 100) / 400),
+      roughness: (+$("pbrRough").value || 55) / 100,
+      metalness: (+$("pbrMetal").value || 0) / 100,
+      saveAsNew: true,
+    });
+    sync(await api("state"));
+    await load(r.file);
+    toast("Yeni PBR GLB kaydedildi: " + r.file);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+};
 const grid = new T.GridHelper(20, 100, 0x62b2be, 0x70adc1);
 grid.material.transparent = true;
 grid.material.opacity = 0.22;
@@ -964,13 +1097,59 @@ function setArenaMode(on) {
   grid.visible = !next;
   $("arenaBtn").classList.toggle("on", next);
   $("arenaHud").hidden = !next;
+  if (next) {
+    refreshArenaProps();
+    $("arenaAttach").textContent = arena.hasProp() ? "✕ Çıkar" : "⚔ Tak";
+  }
   if (!next) reset();
+}
+function refreshArenaProps() {
+  const files = state.files || [];
+  const group = resolveVariants(selected);
+  const candidates = files.filter(
+    (f) => f !== selected && !f.endsWith("-Skeleton.glb"),
+  );
+  candidates.sort((a, b) => {
+    const aP = a === group.props ? -2 : a.endsWith("-Props.glb") ? -1 : 0;
+    const bP = b === group.props ? -2 : b.endsWith("-Props.glb") ? -1 : 0;
+    return aP - bP;
+  });
+  const sel = $("arenaPropSel");
+  const prev = sel.value;
+  sel.replaceChildren(
+    ...candidates.map((f) => new Option(labels[f] || f.replace(/\.glb$/i, ""), f)),
+  );
+  if (group.props && candidates.includes(group.props)) sel.value = group.props;
+  else if (candidates.includes(prev)) sel.value = prev;
 }
 $("arenaBtn").onclick = () => setArenaMode(!arena.isEnabled());
 $("arenaHit").onclick = () => arena.triggerAttack();
 $("arenaJump").onclick = () => arena.triggerJump();
 $("arenaDmg").onclick = () => arena.triggerTakeHit();
 $("arenaReset").onclick = () => arena.resetActor();
+$("arenaPropScale").oninput = () =>
+  arena.setPropScale((+$("arenaPropScale").value || 100) / 100);
+$("arenaAttach").onclick = async () => {
+  if (arena.hasProp()) {
+    arena.detachProp();
+    $("arenaAttach").textContent = "⚔ Tak";
+    toast("Eşya çıkarıldı");
+    return;
+  }
+  const propFile = $("arenaPropSel").value;
+  if (!propFile) return toast("Takılacak bir GLB seç");
+  const buf = await (await fetch("/assets/" + propFile)).arrayBuffer();
+  const gltf = await new GLTFLoader().parseAsync(buf, "");
+  const ok = arena.attachPropScene(
+    gltf.scene,
+    $("arenaSocketSel").value,
+    (+$("arenaPropScale").value || 100) / 100,
+  );
+  if (ok) {
+    $("arenaAttach").textContent = "✕ Çıkar";
+    toast(propFile.replace(/\.glb$/i, "") + " karaktere takıldı");
+  }
+};
 
 function applyTheme(dark) {
   document.documentElement.classList.toggle("dark", dark);
@@ -1068,6 +1247,78 @@ $("snap").onclick = () => {
     (selected ? selected.replace(/\.glb$/i, "") : "OEMK") + "-onizleme.png";
   a.click();
   toast("PNG görüntüsü kaydedildi");
+};
+let recording360 = false;
+$("record360").onclick = async () => {
+  if (recording360 || !current) return;
+  if (typeof MediaRecorder === "undefined" || !renderer.domElement.captureStream) {
+    return dialog("360° Video", "Bu tarayıcı WebM video kaydını desteklemiyor.");
+  }
+  recording360 = true;
+  const btn = $("record360");
+  btn.classList.add("on");
+  btn.textContent = "⏺ Kayıt…";
+  const wasAuto = controls.autoRotate;
+  const prevSpeed = controls.autoRotateSpeed;
+  const startPos = cam.position.clone();
+  const startTgt = controls.target.clone();
+  try {
+    const stream = renderer.domElement.captureStream(30);
+    const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+      ? "video/webm;codecs=vp9"
+      : "video/webm";
+    const rec = new MediaRecorder(stream, {
+      mimeType: mime,
+      videoBitsPerSecond: 4500000,
+    });
+    const chunks = [];
+    rec.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) chunks.push(e.data);
+    };
+    const done = new Promise((res) => (rec.onstop = res));
+    rec.start();
+    controls.autoRotate = false;
+    const radius = Math.hypot(
+      startPos.x - startTgt.x,
+      startPos.z - startTgt.z,
+    );
+    const startAng = Math.atan2(
+      startPos.x - startTgt.x,
+      startPos.z - startTgt.z,
+    );
+    const t0 = performance.now();
+    const dur = 4000;
+    while (performance.now() - t0 < dur) {
+      const p = Math.min(1, (performance.now() - t0) / dur);
+      const ang = startAng + p * Math.PI * 2;
+      cam.position.set(
+        startTgt.x + Math.sin(ang) * radius,
+        startPos.y,
+        startTgt.z + Math.cos(ang) * radius,
+      );
+      cam.lookAt(startTgt);
+      await wait(16);
+    }
+    rec.stop();
+    await done;
+    const blob = new Blob(chunks, { type: "video/webm" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = (selected ? selected.replace(/\.glb$/i, "") : "OEMK") + "-360.webm";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast("360° WebM vitrin videosu kaydedildi");
+  } finally {
+    cam.position.copy(startPos);
+    controls.target.copy(startTgt);
+    controls.autoRotate = wasAuto;
+    controls.autoRotateSpeed = prevSpeed;
+    controls.update();
+    recording360 = false;
+    btn.classList.remove("on");
+    btn.textContent = "🎬 360°";
+  }
 };
 function resolveVariants(name) {
   const files = state.files || [];
@@ -1533,6 +1784,49 @@ $("blend").onclick = async () => {
     b.textContent = "↓  Blender dosyası (.blend)";
   }
 };
+async function downloadFormat(fmt) {
+  if (!selected) return;
+  const r = await fetch("/api/format", {
+    method: "POST",
+    headers: {
+      "X-OEMK": document.querySelector("meta[name=token]").content,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ file: selected, format: fmt }),
+  });
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw Error(err.error || fmt.toUpperCase() + " dışa aktarılamadı.");
+  }
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = selected.replace(/\.glb$/i, "") + "." + fmt;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast(fmt.toUpperCase() + " dosyası indirildi");
+}
+$("dlObj").onclick = () => downloadFormat("obj");
+$("dlStl").onclick = () => downloadFormat("stl");
+$("makeLods").onclick = async () => {
+  if (!selected) return;
+  const btn = $("makeLods");
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "⏳ LOD…";
+  try {
+    const r = await api("lods", { file: selected });
+    sync(await api("state"));
+    toast(
+      "LOD paketi eklendi: " +
+        r.lods.map((x) => x.file + " (" + x.faces.toLocaleString("tr") + ")").join(", "),
+    );
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+};
 $("cancelMake").onclick = async () => {
   $("cancelMake").disabled = true;
   await api("cancel");
@@ -1588,7 +1882,11 @@ async function follow() {
     $("cancelMake").disabled = false;
   }
 }
-async function runSingleJob(overrideImg = null, overrideName = null) {
+async function runSingleJob(
+  overrideImg = null,
+  overrideName = null,
+  overrideSeed = null,
+) {
   $("warning").hidden = true;
   const engine = flat() ? "outline" : $("engine").value;
   let image = overrideImg;
@@ -1597,6 +1895,12 @@ async function runSingleJob(overrideImg = null, overrideName = null) {
     if (!image.startsWith("data:"))
       image = await read(await (await fetch(image)).blob());
   }
+  const seedVal =
+    overrideSeed !== null
+      ? overrideSeed
+      : $("seed").value.trim()
+        ? Number.parseInt($("seed").value, 10)
+        : null;
   await api("make", {
     engine,
     source: selected,
@@ -1610,6 +1914,7 @@ async function runSingleJob(overrideImg = null, overrideName = null) {
     mode: $("kind").value === "character" ? $("mode").value : "static",
     propMode: $("kind").value === "character" ? $("propLock").value : "none",
     propLock: $("kind").value === "character" ? $("propLock").value : "none",
+    mixamo: Boolean($("mixamo")?.checked),
     jointAdjust:
       $("kind").value === "character"
         ? {
@@ -1621,13 +1926,34 @@ async function runSingleJob(overrideImg = null, overrideName = null) {
     budget: $("budget").value,
     name: overrideName || $("name").value,
     preset: $("quality").value,
+    guidance: $("guidance").value,
+    seed: seedVal,
     high: $("quality").value === "high",
   });
   return await follow();
 }
 $("make").onclick = async () => {
-  const cancelled = await runSingleJob();
-  if (cancelled) return;
+  const varN =
+    !flat() && $("engine").value === "gpu"
+      ? Math.max(1, Math.min(3, Number($("varCount").value) || 1))
+      : 1;
+  if (varN > 1) {
+    const baseName = ($("name").value || "Model").trim();
+    const baseSeed = $("seed").value.trim()
+      ? Number.parseInt($("seed").value, 10)
+      : Math.floor(100000 + Math.random() * 899000);
+    for (let k = 0; k < varN; k++) {
+      const stop = await runSingleJob(
+        null,
+        baseName + "_v" + (k + 1),
+        baseSeed + k * 7919,
+      );
+      if (stop) return;
+    }
+  } else {
+    const cancelled = await runSingleJob();
+    if (cancelled) return;
+  }
   while (batchQueue.length) {
     const next = batchQueue.shift();
     renderQueue();

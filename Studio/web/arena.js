@@ -249,6 +249,9 @@ export function createArena(world, cam, controls) {
   let actionLock = 0;
   let playerHp = 100;
   let deathTimer = null;
+  let attachedProp = null;
+  let attachedBone = null;
+  let attachedBaseScale = 1;
   const keys = new Set();
   const tmpFwd = new T.Vector3();
   const tmpRight = new T.Vector3();
@@ -390,8 +393,66 @@ export function createArena(world, cam, controls) {
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
 
+  function detachProp() {
+    if (attachedProp && attachedBone) {
+      attachedBone.remove(attachedProp);
+    }
+    attachedProp = null;
+    attachedBone = null;
+  }
+
+  function findSocketBone(socketName) {
+    if (!actor) return null;
+    const aliases =
+      socketName === "LeftHand"
+        ? ["LeftHand", "mixamorig:LeftHand", "LeftForeArm", "mixamorig:LeftForeArm"]
+        : socketName === "Chest"
+          ? ["Chest", "mixamorig:Spine2", "Spine", "mixamorig:Spine"]
+          : ["RightHand", "mixamorig:RightHand", "RightForeArm", "mixamorig:RightForeArm"];
+    for (const nm of aliases) {
+      const b = actor.getObjectByName(nm);
+      if (b) return b;
+    }
+    return actor;
+  }
+
+  function attachPropScene(propScene, socketName = "RightHand", scaleFactor = 1) {
+    detachProp();
+    if (!actor || !propScene) return false;
+    const bone = findSocketBone(socketName);
+    if (!bone) return false;
+    const holder = new T.Group();
+    holder.name = "OEMK_AttachedProp";
+    const box = new T.Box3().setFromObject(propScene);
+    const sz = box.isEmpty() ? new T.Vector3(1, 1, 1) : box.getSize(new T.Vector3());
+    const ctr = box.isEmpty() ? new T.Vector3() : box.getCenter(new T.Vector3());
+    const maxDim = Math.max(sz.x, sz.y, sz.z, 0.01);
+    const actorScale = Math.max(0.01, actor.scale.x || 1);
+    const targetSize = (socketName === "Chest" ? 0.62 : 0.72) / actorScale;
+    attachedBaseScale = targetSize / maxDim;
+    propScene.position.sub(ctr);
+    holder.add(propScene);
+    holder.scale.setScalar(attachedBaseScale * scaleFactor);
+    if (socketName === "Chest") {
+      holder.position.set(0, 0.05 / actorScale, -0.22 / actorScale);
+    } else {
+      holder.position.set(0, -0.05 / actorScale, 0.08 / actorScale);
+    }
+    bone.add(holder);
+    attachedProp = holder;
+    attachedBone = bone;
+    return true;
+  }
+
+  function setPropScale(scaleFactor) {
+    if (attachedProp) {
+      attachedProp.scale.setScalar(attachedBaseScale * scaleFactor);
+    }
+  }
+
   function setEnabled(on, modelGroup = null, origPos = null, playFn = null) {
     if (!on) {
+      detachProp();
       if (deathTimer) {
         clearTimeout(deathTimer);
         deathTimer = null;
@@ -573,5 +634,9 @@ export function createArena(world, cam, controls) {
     triggerJump,
     triggerTakeHit,
     triggerWave,
+    attachPropScene,
+    detachProp,
+    setPropScale,
+    hasProp: () => Boolean(attachedProp),
   };
 }

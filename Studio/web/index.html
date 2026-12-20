@@ -81,9 +81,14 @@
           ></label
         >
         <div id="rating">Ölçülüyor…</div>
-        <button id="cleanPropsBtn" class="link" hidden>
-          ✂ Görselden el/sırt eşyası çıkar (2D)
-        </button>
+        <div class="quick-tools">
+          <button id="bgRemoveBtn" class="link" hidden>
+            ✨ AI Arka Plan Sil (BiRefNet)
+          </button>
+          <button id="cleanPropsBtn" class="link" hidden>
+            ✂ El/sırt eşyası çıkar (2D)
+          </button>
+        </div>
         <label>Model adı<input id="name" value="Ev" maxlength="36" /></label>
         <label id="engineLabel"
           >Üretim motoru<select id="engine">
@@ -102,6 +107,35 @@
             <option value="ultra">Ultra · 1024 + 4K Stüdyo (~8 dk)</option>
           </select></label
         >
+        <div id="trellisTune" class="tune-box" hidden>
+          <label
+            >Detay bağlılığı (Guidance)<select id="guidance">
+              <option value="normal">Dengeli (standart)</option>
+              <option selected value="sharp">Keskin detay (önerilen)</option>
+              <option value="max">Maksimum sadakat</option>
+            </select></label
+          >
+          <div class="row seed-row">
+            <label
+              >Tohum (Seed)<input
+                id="seed"
+                type="number"
+                min="1"
+                max="2147483647"
+                placeholder="Rastgele"
+            /></label>
+            <button id="randSeed" type="button" title="Rastgele tohum üret">
+              🎲
+            </button>
+            <label
+              >Varyant<select id="varCount" title="Farklı tohumlarla çoklu aday üret">
+                <option value="1">1</option>
+                <option value="2">2 aday</option>
+                <option value="3">3 aday</option>
+              </select></label
+            >
+          </div>
+        </div>
         <label id="accelerateWrap" class="check-row" hidden
           ><input type="checkbox" id="accelerate" /> DirectML GPU hızlandırma
           (TripoSR)</label
@@ -147,6 +181,10 @@
               <option value="remove">El/sırt eşyasını çıkar (temiz karakter)</option>
               <option value="detach">El/sırt eşyasını ayır (ayrı -Props.glb)</option>
             </select></label
+          >
+          <label class="check-row"
+            ><input type="checkbox" id="mixamo" /> Mixamo / Unity Humanoid kemik
+            adları (<code>mixamorig:</code>)</label
           >
           <details id="jointTune">
             <summary>Eklem ince ayarı (isteğe bağlı)</summary>
@@ -209,12 +247,31 @@
               <button id="arenaDmg">💥 Hasar al</button>
               <button id="arenaReset">↺ Sıfırla</button>
             </div>
+            <div class="arena-socket">
+              <select id="arenaPropSel" title="Karaktere takılacak eşya/silah"></select>
+              <select id="arenaSocketSel" title="Bağlantı kemiği">
+                <option value="RightHand">Sağ El</option>
+                <option value="LeftHand">Sol El</option>
+                <option value="Chest">Sırt</option>
+              </select>
+              <input
+                type="range"
+                id="arenaPropScale"
+                min="30"
+                max="200"
+                value="100"
+                title="Eşya ölçeği"
+              />
+              <button id="arenaAttach">⚔ Tak</button>
+            </div>
           </div>
           <div class="tools">
             <button id="arenaBtn" hidden>🎮 Deneme Sahnesi</button
             ><button id="bone" disabled>İskelet</button
             ><button id="wire">Tel kafes</button
             ><button id="spin">Döndür</button
+            ><button id="record360" title="360° dönen WebM vitrin videosu kaydet">
+              🎬 360°</button
             ><button id="snap" title="Mevcut görünümü PNG olarak kaydet">
               PNG kaydet
             </button>
@@ -277,11 +334,53 @@
             <span id="statB">Animasyon</span><strong id="anims">—</strong>
           </div>
         </div>
+        <details id="pbrStudio">
+          <summary>🎨 PBR & Işık Stüdyosu</summary>
+          <label
+            >Işık ortamı<select id="envPreset">
+              <option value="studio">Stüdyo (dengeli)</option>
+              <option value="daylight">Gün ışığı (parlak)</option>
+              <option value="rim">Dramatik Rim (keskin kenar)</option>
+              <option value="neon">Gece / Neon (oyun)</option>
+            </select></label
+          >
+          <label
+            >Doku keskinliği <output id="pbrSharpOut">1.0</output
+            ><input type="range" id="pbrSharp" min="0" max="200" value="100"
+          /></label>
+          <label
+            >Kabartma (Normal) <output id="pbrNormOut">0.60</output
+            ><input type="range" id="pbrNorm" min="0" max="160" value="60"
+          /></label>
+          <label
+            >Canlılık / Kontrast <output id="pbrSatOut">1.08</output
+            ><input type="range" id="pbrSat" min="60" max="160" value="108"
+          /></label>
+          <label
+            >Pürüzlülük (Roughness) <output id="pbrRoughOut">0.55</output
+            ><input type="range" id="pbrRough" min="5" max="100" value="55"
+          /></label>
+          <label
+            >Metallik <output id="pbrMetalOut">0.10</output
+            ><input type="range" id="pbrMetal" min="0" max="100" value="10"
+          /></label>
+          <button id="savePbr" class="link">
+            💾 Ayarları yeni GLB’ye kaydet
+          </button>
+        </details>
         <div class="row">
           <a id="download" download>↓ &nbsp; GLB indir</a
           ><button id="blender">Blender’da aç</button>
         </div>
         <button id="blend">↓ &nbsp; Blender dosyası (.blend)</button>
+        <div class="row fmt-row">
+          <button id="dlObj" title="Wavefront OBJ olarak indir">↓ OBJ</button
+          ><button id="dlStl" title="3D Baskı / CAD STL olarak indir">
+            ↓ STL</button
+          ><button id="makeLods" title="LOD1 (16K) + LOD2 (5K) üret">
+            LOD Paketi
+          </button>
+        </div>
         <button class="link" id="folder">Dosyayı klasörde göster ↗</button>
         <hr />
         <h2><b>3</b> Oyuna aktar</h2>

@@ -1,5 +1,13 @@
 # Sürüm notları
 
+## v1.5.0 · 21 Aralık 2026
+
+- **Yerel BiRefNet AI Arka Plan Silme (`✨ AI Arka Plan Sil` + `/api/bgremove`)**: 3D üretime geçmeden önce yerel GPU `birefnet.gguf` (1024-cascade) ile arka planı anında temizleyip sonucu önizlemede görme ve gerekirse 2D temizleyiciyle düzeltme.
+- **Tohum (`Seed`) + Detay Bağlılığı (`Guidance`) + Çoklu Aday Üretimi (1–3 Varyant)**: TRELLIS.2 için `--seed`, `--gss` / `--gsh` keskin detay bağlılığı ve tek tıkla 2–3 farklı tohumla çoklu aday üretimi eklendi.
+- **Canlı PBR & Işık Stüdyosu (`/api/retexture`)**: 4 hazır ışık ortamı (`Stüdyo`, `Gün Işığı`, `Dramatik Rim`, `Gece / Neon`), canlı Doku Keskinliği / Normal Kabartma / Canlılık / Roughness / Metalness kaydırıcıları ve ayarları yeni `-PBR.glb` dosyasına kalıcı kaydetme eklendi.
+- **Çoklu Format & Oyun Motorları (`formats.mjs`, `motion.mjs`)**: Tek tıkla Wavefront `.OBJ` ve Binary `.STL` (3D baskı/CAD) indirme, otomatik `LOD1` (16K) + `LOD2` (5K) paketi üretimi (`/api/lods`) ve karakterlerde **Mixamo / Unity Humanoid (`mixamorig:`)** kemik adlandırma seçeneği eklendi.
+- **Deneme Sahnesi Canlı Eşya Soketi (`⚔ Tak`) & 360° Vitrin Videosu (`🎬 360°`)**: WASD Deneme Sahnesi’ndeki karakterin Sağ El / Sol El / Sırt kemiğine arşivdeki herhangi bir `-Props.glb` veya ekipmanı canlı takıp ölçeklendirme ve tek tıkla 360° dönen `.webm` video kaydı eklendi.
+
 ## v1.4.2 · 21 Aralık 2026
 
 - **Motor Bazlı Dinamik Kalite Profilleri (`app.js`)**: TripoSR (CPU) seçildiğinde kalite menüsü artık gerçek `192 / 256 / 384` çözünürlük ve süre etiketlerini, TRELLIS.2 (GPU) seçildiğinde `512 / 1024 · 1K/2K/4K PBR` etiketlerini gösterir.

@@ -70,6 +70,11 @@ Otomatik iskeletleyici gövde eksenini ham sınır kutusundan değil, gövde/bac
 
 ## Hız ve Kalite İyileştirmeleri
 
+- **Yerel BiRefNet AI Arka Plan Silme (`✨ AI Arka Plan Sil`)**: 3D üretime başlamadan önce `birefnet.gguf` (1024-cascade) ile arka planı anında temizleyip sonucu doğrulama ve gerekirse 2D fırçayla düzeltme.
+- **Tohum (`Seed`), Detay Bağlılığı (`Guidance`) ve Çoklu Aday (1–3 Varyant)**: TRELLIS.2 için `--seed`, `--gss`/`--gsh` keskin detay kontrolü ve tek tıkla 2–3 farklı tohumla aday model üretimi.
+- **Canlı PBR & Işık Stüdyosu (`🎨 PBR & Işık Stüdyosu`)**: 4 hazır ışık ortamı (`Stüdyo`, `Gün Işığı`, `Dramatik Rim`, `Gece / Neon`), canlı keskinlik/kabartma/canlılık/roughness/metalness ayarı ve yeni `-PBR.glb` olarak kalıcı kaydetme.
+- **Çoklu Format, LOD Paketi ve Mixamo / Unity Humanoid**: Tek tıkla `.OBJ`, 3D baskı/CAD uyumlu Binary `.STL`, otomatik `LOD1` (16K) + `LOD2` (5K) paketi ve `mixamorig:` kemik adlandırması.
+- **Deneme Sahnesi Canlı Eşya Soketi (`⚔ Tak`) & 360° Video (`🎬 360°`)**: WASD Deneme Sahnesi’nde karakterin Sağ El / Sol El / Sırt kemiğine canlı eşya takıp test etme ve tek tıkla 360° WebM vitrin videosu indirme.
 - **TRELLIS.2 1024 Netlik & 2K/4K PBR**: GPU bulunan sistemlerde varsayılan motor **TRELLIS.2 · GPU PBR** olarak açılır; **Yüksek (`--res 1024 --atlas 2048`)** ve **Ultra (`--res 1024 --tex-res 1024 --atlas 4096 --steps 16`)** profilleri `shape_flow_1024` / `tex_flow_1024` (DINOv3@1024) ile Meshy/Tripo seviyesinde keskin geometri ve PBR doku üretir.
 - **UV Dikişi Korumalı Sadeleştirme (`Studio/motion.mjs`)**: Dokulu modellerde `lockBorder: true` ve `error: 0.0012` ile UV sınırları korunur; varsayılan bütçe **64.000** üçgen (veya **120.000 / Orijinali koru**) olarak yükseltildi.
 - **Stüdyo 3D Önizleme**: Tüm PBR haritalarında maksimum anizotropik filtreleme (`maxAnisotropy`) ve 3 noktalı stüdyo aydınlatması.

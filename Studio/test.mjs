@@ -9,6 +9,7 @@ import sharp from "sharp";
 import { outline } from "./outline.mjs";
 import { rig, extractSkeleton, detachProps } from "./motion.mjs";
 import { prepareInputImage, enhanceGlbTextures } from "./preprocess.mjs";
+import { glbToObjBuffer, glbToStlBuffer, generateLodFiles } from "./formats.mjs";
 
 const io = new NodeIO();
 
@@ -584,4 +585,60 @@ test("PBR doku keskinleştirme • baseColor keskinleşir ve otomatik normal har
   assert.equal(res.normalsAdded, 1);
   const nTex = doc.getRoot().listMaterials()[0].getNormalTexture();
   assert.ok(nTex && nTex.getImage().byteLength > 1000);
+});
+
+test("Karakter • Mixamo / Unity Humanoid kemik adları (mixamorig:)", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "oemk-mixamo-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const src = join(dir, "base.glb");
+  const dst = join(dir, "mixamo.glb");
+  await createSyntheticHumanoidGlb(src);
+  const res = await rig(src, dst, { mixamo: true });
+  assert.equal(res.applied, true);
+  const doc = await io.readBinary(new Uint8Array(await readFile(dst)));
+  const names = doc.getRoot().listSkins()[0].listJoints().map((j) => j.getName());
+  assert.ok(names.includes("mixamorig:Hips"), "mixamorig:Hips bulunmalı");
+  assert.ok(names.includes("mixamorig:RightHand"), "mixamorig:RightHand bulunmalı");
+  assert.ok(names.includes("mixamorig:Spine2"), "mixamorig:Spine2 bulunmalı");
+});
+
+test("Çoklu dışa aktarım • GLB -> OBJ ve Binary STL dönüşümü", async () => {
+  const objBuf = await glbToObjBuffer("assets/OEMK.glb", "OEMK");
+  const objText = objBuf.toString("utf8");
+  assert.ok(objText.includes("\nv "), "OBJ köşe noktaları içermeli");
+  assert.ok(objText.includes("\nf "), "OBJ yüzeyleri içermeli");
+
+  const stlBuf = await glbToStlBuffer("assets/OEMK.glb", "OEMK");
+  const triCount = stlBuf.readUInt32LE(80);
+  assert.ok(triCount > 100, "STL üçgen sayısı > 100 olmalı: " + triCount);
+  assert.equal(stlBuf.length, 84 + triCount * 50);
+});
+
+test("Otomatik LOD paketi • LOD1 ve LOD2 üçgen bütçeleri üretilir", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "oemk-lods-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const lods = await generateLodFiles("assets/Ev.glb", dir, "EvTest");
+  assert.equal(lods.length, 2);
+  assert.ok(lods[0].faces > lods[1].faces, "LOD1 üçgen sayısı LOD2'den büyük olmalı");
+  assert.ok(lods[1].faces <= 12000, "LOD2 hafif olmalı: " + lods[1].faces);
+});
+
+test("PBR Stüdyosu • özel keskinlik, canlılık, roughness/metalness ve normal yeniden yazımı", async () => {
+  const doc = await io.readBinary(new Uint8Array(await readFile("assets/Ev.glb")));
+  const res = await enhanceGlbTextures(doc, {
+    sharpen: 1.5,
+    normalStrength: 2.2,
+    normalScale: 0.85,
+    saturation: 1.2,
+    contrast: 1.1,
+    roughness: 0.42,
+    metalness: 0.25,
+    forceRebuildNormal: true,
+  });
+  assert.equal(res.enhancedCount, 1);
+  assert.equal(res.normalsAdded, 1);
+  const mat = doc.getRoot().listMaterials()[0];
+  assert.ok(Math.abs(mat.getRoughnessFactor() - 0.42) < 0.01);
+  assert.ok(Math.abs(mat.getMetallicFactor() - 0.25) < 0.01);
+  assert.ok(Math.abs(mat.getNormalScale() - 0.85) < 0.01);
 });

@@ -101,7 +101,8 @@ export async function addOEMK(scene, url = ${url}) {
  }
  async function attachProp(propUrl,boneName='RightHand',offset={}){
   const {scene:prop}=await loader.loadAsync(propUrl);
-  const bone=model.getObjectByName(boneName)||model;
+  const alt=boneName==='Chest'?'mixamorig:Spine2':('mixamorig:'+boneName);
+  const bone=model.getObjectByName(boneName)||model.getObjectByName(alt)||model;
   if(offset.position)prop.position.set(...offset.position);
   if(offset.rotation)prop.rotation.set(...offset.rotation);
   if(offset.scale!=null)typeof offset.scale==='number'?prop.scale.setScalar(offset.scale):prop.scale.set(...offset.scale);

@@ -186,13 +186,17 @@ export async function optimize(src, dst, budget, opts = {}) {
   const hasUV = ps.some((p) => Boolean(p.getAttribute("TEXCOORD_0")));
   if (budget && count > budget) {
     await MeshoptSimplifier.ready;
+    const simpError =
+      opts.error !== undefined ? Number(opts.error) : hasUV ? 0.0012 : 0.0025;
+    const simpLockBorder =
+      opts.lockBorder !== undefined ? Boolean(opts.lockBorder) : hasUV;
     const ops = [
-      ...(hasUV ? [] : [weld()]),
+      ...(hasUV && simpLockBorder ? [] : [weld()]),
       simplify({
         simplifier: MeshoptSimplifier,
         ratio: budget / count,
-        error: hasUV ? 0.0012 : 0.0025,
-        lockBorder: hasUV,
+        error: simpError,
+        lockBorder: simpLockBorder,
       }),
       dedup(),
       prune(),
@@ -889,8 +893,31 @@ export function analyzeCharacter(doc, opts = {}) {
     arms,
     joints,
     propLock: ["left", "right"].includes(opts.propLock) ? opts.propLock : "none",
+    mixamo: Boolean(opts.mixamo),
   };
 }
+
+const MIXAMO_BONE_MAP = {
+  Hips: "mixamorig:Hips",
+  Spine: "mixamorig:Spine",
+  Chest: "mixamorig:Spine2",
+  Neck: "mixamorig:Neck",
+  Head: "mixamorig:Head",
+  LeftUpperArm: "mixamorig:LeftArm",
+  LeftForeArm: "mixamorig:LeftForeArm",
+  LeftHand: "mixamorig:LeftHand",
+  LeftUpLeg: "mixamorig:LeftUpLeg",
+  LeftLeg: "mixamorig:LeftLeg",
+  LeftFoot: "mixamorig:LeftFoot",
+  LeftToeBase: "mixamorig:LeftToeBase",
+  RightUpperArm: "mixamorig:RightArm",
+  RightForeArm: "mixamorig:RightForeArm",
+  RightHand: "mixamorig:RightHand",
+  RightUpLeg: "mixamorig:RightUpLeg",
+  RightLeg: "mixamorig:RightLeg",
+  RightFoot: "mixamorig:RightFoot",
+  RightToeBase: "mixamorig:RightToeBase",
+};
 
 const JOINT_HIERARCHY = [
   ["Hips", null],
@@ -915,7 +942,7 @@ const JOINT_HIERARCHY = [
 ];
 
 function buildRigAndAnimations(doc, buf, scene, analysis) {
-  const { H, cx, cz, yMin, joints, propLock } = analysis;
+  const { H, cx, cz, yMin, joints, propLock, mixamo } = analysis;
   const skin = doc.createSkin("OEMK");
   const bones = [];
   const by = {};
@@ -927,7 +954,7 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
   for (const [name, parent] of JOINT_HIERARCHY) {
     const v = joints[name].clone();
     const pos = V(v.x * H + cx, v.y * H + yMin, v.z * H + cz);
-    const b = doc.createNode(name);
+    const b = doc.createNode(mixamo ? MIXAMO_BONE_MAP[name] || name : name);
     const par = parent ? by[parent] : null;
     b.setTranslation(
       pos

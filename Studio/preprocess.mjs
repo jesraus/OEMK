@@ -242,27 +242,64 @@ function ensureTangents(doc, mat) {
 export async function enhanceGlbTextures(doc, opts = {}) {
   const root = doc.getRoot();
   const mats = root.listMaterials();
-  const strength = Number(opts.normalStrength ?? 1.65);
-  const normalScale = Number(opts.normalScale ?? 0.52);
+  const sharpenAmt = Math.max(0, Math.min(2.5, Number(opts.sharpen ?? 1.0)));
+  const strength = Math.max(0, Math.min(4.0, Number(opts.normalStrength ?? 1.65)));
+  const normalScale = Math.max(0, Math.min(2.0, Number(opts.normalScale ?? 0.52)));
+  const saturation = Math.max(0.4, Math.min(2.0, Number(opts.saturation ?? 1.0)));
+  const contrast = Math.max(0.6, Math.min(1.6, Number(opts.contrast ?? 1.0)));
+  const roughness =
+    opts.roughness !== undefined && opts.roughness !== null
+      ? Math.max(0.04, Math.min(1.0, Number(opts.roughness)))
+      : null;
+  const metalness =
+    opts.metalness !== undefined && opts.metalness !== null
+      ? Math.max(0.0, Math.min(1.0, Number(opts.metalness)))
+      : null;
+  const forceRebuildNormal = Boolean(opts.forceRebuildNormal);
   let enhancedCount = 0;
   let normalsAdded = 0;
 
   for (const mat of mats) {
+    if (roughness !== null) mat.setRoughnessFactor(roughness);
+    if (metalness !== null) mat.setMetallicFactor(metalness);
+
     const baseTex = mat.getBaseColorTexture();
     if (!baseTex) continue;
     const rawImg = baseTex.getImage();
     if (!rawImg || rawImg.byteLength < 64) continue;
 
-    // 1. Edge-preserving sharpen on baseColorTexture
-    const sharpenedPng = await sharp(Buffer.from(rawImg))
-      .sharpen({ sigma: 0.85, m1: 0.45, m2: 1.45 })
-      .png({ compressionLevel: 6 })
-      .toBuffer();
+    // 1. Edge-preserving sharpen + saturation/contrast tuning on baseColorTexture
+    let pipe = sharp(Buffer.from(rawImg));
+    if (Math.abs(saturation - 1.0) > 0.01) {
+      pipe = pipe.modulate({ saturation });
+    }
+    if (Math.abs(contrast - 1.0) > 0.01) {
+      pipe = pipe.linear(contrast, -(128 * contrast) + 128);
+    }
+    if (sharpenAmt > 0.02) {
+      pipe = pipe.sharpen({
+        sigma: 0.7 + sharpenAmt * 0.2,
+        m1: 0.45,
+        m2: 0.65 + sharpenAmt * 0.9,
+      });
+    }
+    const sharpenedPng = await pipe.png({ compressionLevel: 6 }).toBuffer();
     baseTex.setImage(new Uint8Array(sharpenedPng)).setMimeType("image/png");
     enhancedCount++;
 
-    // 2. Synthesize tangent-space micro normal map if missing
-    if (!mat.getNormalTexture() && opts.addNormal !== false) {
+    // 2. Synthesize or rebuild tangent-space micro normal map
+    if (normalScale <= 0.01 && forceRebuildNormal) {
+      const oldN = mat.getNormalTexture();
+      mat.setNormalTexture(null);
+      if (oldN && oldN.listParents().length <= 1) oldN.dispose();
+      continue;
+    }
+    const shouldBuildNormal =
+      opts.addNormal !== false &&
+      strength > 0.05 &&
+      normalScale > 0.01 &&
+      (!mat.getNormalTexture() || forceRebuildNormal);
+    if (shouldBuildNormal) {
       const { data, info } = await sharp(sharpenedPng)
         .greyscale()
         .raw()
@@ -304,11 +341,19 @@ export async function enhanceGlbTextures(doc, opts = {}) {
         })
           .png({ compressionLevel: 6 })
           .toBuffer();
-        const nTex = doc
-          .createTexture((mat.getName() || "PBR") + "_normal")
-          .setImage(new Uint8Array(normalPng))
-          .setMimeType("image/png");
-        mat.setNormalTexture(nTex).setNormalScale(normalScale);
+        const existingNormal = mat.getNormalTexture();
+        if (existingNormal) {
+          existingNormal
+            .setImage(new Uint8Array(normalPng))
+            .setMimeType("image/png");
+          mat.setNormalScale(normalScale);
+        } else {
+          const nTex = doc
+            .createTexture((mat.getName() || "PBR") + "_normal")
+            .setImage(new Uint8Array(normalPng))
+            .setMimeType("image/png");
+          mat.setNormalTexture(nTex).setNormalScale(normalScale);
+        }
         ensureTangents(doc, mat);
         normalsAdded++;
       }

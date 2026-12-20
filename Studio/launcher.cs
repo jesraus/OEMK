@@ -9,7 +9,7 @@ using System.Reflection;
 using System.Drawing;
 [assembly: AssemblyTitle("OEMK")]
 [assembly: AssemblyProduct("OEMK")]
-[assembly: AssemblyVersion("1.4.2.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 class App {
  const string url="http://127.0.0.1:47639/";
  static bool Up(){

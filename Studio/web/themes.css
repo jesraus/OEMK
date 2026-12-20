@@ -49,6 +49,11 @@
   border-radius: 9px;
   margin-top: -6px;
 }
+.quick-tools {
+  display: grid;
+  gap: 6px;
+}
+#bgRemoveBtn,
 #cleanPropsBtn {
   text-align: left;
   font-size: 12px;
@@ -56,6 +61,86 @@
   border-radius: 9px;
   background: #eafaf5;
   border: 1px dashed #6bc5b3;
+}
+.tune-box {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f5fbfa;
+}
+.seed-row {
+  align-items: end;
+}
+.seed-row label {
+  flex: 2;
+}
+.seed-row #randSeed {
+  flex: 0 0 36px;
+  height: 36px;
+  padding: 0;
+  font-size: 15px;
+}
+#pbrStudio {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+#pbrStudio summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--green);
+}
+#pbrStudio label {
+  display: block;
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+#pbrStudio output {
+  float: right;
+  color: var(--green);
+}
+#savePbr {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.fmt-row button {
+  padding: 7px 4px;
+  font-size: 12px;
+}
+.arena-socket {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(90, 232, 198, 0.22);
+}
+#arenaHud .arena-socket select {
+  height: 26px;
+  margin: 0;
+  padding: 2px 6px;
+  font-size: 11px;
+  width: auto;
+  max-width: 135px;
+  background: #14242c;
+  color: #e9fbf7;
+  border: 1px solid #35525e;
+}
+#arenaHud .arena-socket input[type="range"] {
+  width: 64px;
+  height: 6px;
+  margin: 0;
+}
+#arenaHud .arena-socket button {
+  padding: 4px 8px;
+  font-size: 11px;
+  border-radius: 8px;
+  background: #0d7c6a;
+  color: #fff;
+  border: 1px solid #4ae1bc;
 }
 .prop-bar {
   display: flex;
@@ -405,10 +490,16 @@ input[type="range"] {
   background: #102824;
   color: #7ee8cc;
 }
+.dark #bgRemoveBtn,
 .dark #cleanPropsBtn {
   background: #102824;
   border-color: #2f7d70;
   color: #7ee8cc;
+}
+.dark .tune-box,
+.dark #pbrStudio {
+  background: #131c22;
+  border-color: #2a3942;
 }
 .dark #propDialog .prop-bar button.on,
 .dark #dialog .about-tabs button.on {

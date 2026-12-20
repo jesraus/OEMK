@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { cpus } from "node:os";
 import { projects, addProject, transfer } from "./export.mjs";
 import {
+  io,
   rig,
   optimize,
   extractSkeleton,
@@ -14,9 +15,11 @@ import {
   detachProps,
 } from "./motion.mjs";
 import { outline } from "./outline.mjs";
-import { prepareInputImage } from "./preprocess.mjs";
+import { prepareInputImage, enhanceGlbTextures } from "./preprocess.mjs";
+import { glbToObjBuffer, glbToStlBuffer, generateLodFiles } from "./formats.mjs";
 process.chdir(dirname(fileURLToPath(import.meta.url)));
-const origin = "http://127.0.0.1:47639",
+const port = Number(process.env.OEMK_PORT) || 47639,
+  origin = `http://127.0.0.1:${port}`,
   token = randomBytes(28).toString("hex");
 const assets = resolve("assets");
 function findBlender() {
@@ -196,6 +199,7 @@ async function generate(data) {
           knee: Number(data.jointAdjust.knee) || 0,
         }
       : {};
+  const mixamo = Boolean(data.mixamo);
   const preset = ["fast", "normal", "high", "ultra"].includes(data.preset)
     ? data.preset
     : data.high
@@ -286,6 +290,15 @@ async function generate(data) {
       }
       if (preset === "fast") {
         trellisArgs.push("--box-uv", "--fa-fast");
+      }
+      const seedNum = Number.parseInt(data.seed, 10);
+      if (Number.isFinite(seedNum) && seedNum > 0) {
+        trellisArgs.push("--seed", String(seedNum));
+      }
+      if (data.guidance === "sharp") {
+        trellisArgs.push("--gss", "8.5", "--gsh", "9.0");
+      } else if (data.guidance === "max") {
+        trellisArgs.push("--gss", "9.5", "--gsh", "10.5");
       }
       await run(
         resolve("engines/trellis/trellis-cli.exe"),
@@ -412,7 +425,11 @@ async function generate(data) {
     }
     job.stage = "İskelet ve hareketler hesaplanıyor";
     job.percent = 70;
-    const res = await extractSkeleton(glb, skelOut, { propLock, jointAdjust });
+    const res = await extractSkeleton(glb, skelOut, {
+      propLock,
+      jointAdjust,
+      mixamo,
+    });
     if (res.skipped) {
       const origFile = id + "-Original.glb";
       fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
@@ -473,6 +490,7 @@ async function generate(data) {
       propLock,
       propMode,
       jointAdjust,
+      mixamo,
       skeletonDst: skelOut,
       propsDst: propMode === "detach" ? propsOut : null,
       keepOriginalOnUnreliable: false,
@@ -546,6 +564,7 @@ async function generate(data) {
       propLock,
       propMode,
       jointAdjust,
+      mixamo,
       propsDst: propMode === "detach" ? propsOut : null,
       keepOriginalOnUnreliable: false,
     });
@@ -643,7 +662,7 @@ const server = createServer(async (req, res) => {
   };
   try {
     if (
-      req.headers.host !== "127.0.0.1:47639" ||
+      req.headers.host !== `127.0.0.1:${port}` ||
       (req.headers.origin && req.headers.origin !== origin) ||
       req.headers["sec-fetch-site"] === "cross-site"
     )
@@ -703,12 +722,127 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.4.2",
+            version: "1.5.0",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),
             sourcesDoc: readDocText("KAYNAKLAR.md"),
           });
+        }
+        case "bgremove": {
+          if (job.busy) throw Error("Üretim sürerken arka plan silinemez.");
+          const trellisExe = resolve("engines/trellis/trellis-cli.exe");
+          const modelsDir = resolve("engines/trellis-models");
+          if (
+            !fs.existsSync(trellisExe) ||
+            !fs.existsSync(join(modelsDir, "birefnet.gguf"))
+          )
+            throw Error("Yerel BiRefNet GPU modeli kurulu değil.");
+          const match = String(data.image || "").match(
+            /^data:image\/(png|jpeg);base64,/,
+          );
+          if (!match) throw Error("PNG veya JPEG görseli gerekli.");
+          const bgDir = join(runDir, "_bg_" + Date.now().toString(36));
+          fs.mkdirSync(bgDir, { recursive: true });
+          try {
+            const rawImg = join(bgDir, "in." + match[1]);
+            const outPrefix = join(bgDir, "out.glb");
+            fs.writeFileSync(
+              rawImg,
+              Buffer.from(data.image.slice(match[0].length), "base64"),
+            );
+            const t0 = Date.now();
+            await run(
+              trellisExe,
+              [
+                rawImg,
+                outPrefix,
+                "--models",
+                modelsDir,
+                "--bg-only",
+                "--birefnet",
+                "--dump-bg",
+                "--require-gpu",
+                "--threads",
+                String(Math.max(2, cpus().length)),
+              ],
+              bgDir,
+            );
+            const cutoutPath = join(bgDir, "out_cutout.png");
+            if (!fs.existsSync(cutoutPath))
+              throw Error("BiRefNet kesim çıktısı oluşturulamadı.");
+            const b64 = fs.readFileSync(cutoutPath).toString("base64");
+            return send({
+              image: "data:image/png;base64," + b64,
+              elapsedMs: Date.now() - t0,
+            });
+          } finally {
+            fs.rmSync(bgDir, { recursive: true, force: true });
+          }
+        }
+        case "retexture": {
+          if (job.busy) throw Error("Üretim sürerken malzeme kaydedilemez.");
+          const srcName = String(data.file || "");
+          const srcPath = model(srcName);
+          const doc = await io.readBinary(
+            new Uint8Array(fs.readFileSync(srcPath)),
+          );
+          const res = await enhanceGlbTextures(doc, {
+            sharpen: data.sharpen,
+            normalStrength: data.normalStrength,
+            normalScale: data.normalScale,
+            saturation: data.saturation,
+            contrast: data.contrast,
+            roughness: data.roughness,
+            metalness: data.metalness,
+            forceRebuildNormal: true,
+          });
+          const stem = srcName
+            .replace(/-PBR(-\d+)?\.glb$/i, "")
+            .replace(/\.glb$/i, "");
+          let outFile = stem + "-PBR.glb";
+          let n = 1;
+          while (
+            fs.existsSync(join(assets, outFile)) &&
+            (PROTECTED_ASSETS.has(outFile) || data.saveAsNew !== false)
+          ) {
+            outFile = stem + "-PBR-" + ++n + ".glb";
+          }
+          await io.write(join(assets, outFile), doc);
+          return send({
+            file: outFile,
+            files: active(),
+            enhancedCount: res.enhancedCount,
+            normalsAdded: res.normalsAdded,
+          });
+        }
+        case "format": {
+          const srcName = String(data.file || "");
+          const srcPath = model(srcName);
+          const fmt = String(data.format || "").toLowerCase();
+          const stem = srcName.replace(/\.glb$/i, "");
+          if (fmt === "stl") {
+            const buf = await glbToStlBuffer(srcPath, stem);
+            return send(buf, 200, "application/octet-stream");
+          }
+          if (fmt === "obj") {
+            const buf = await glbToObjBuffer(srcPath, stem);
+            return send(buf, 200, "application/octet-stream");
+          }
+          throw Error("Desteklenmeyen biçim (obj veya stl seç).");
+        }
+        case "lods": {
+          if (job.busy) throw Error("Üretim sürerken LOD üretilemez.");
+          const srcName = String(data.file || "");
+          const srcPath = model(srcName);
+          const meta = await inspectGlb(srcPath);
+          if (meta.hasSkin || meta.hasAnimations)
+            throw Error(
+              "LOD paketi statik modeller veya -Original.glb sürümü için üretilir.",
+            );
+          const stem = srcName.replace(/\.glb$/i, "");
+          const lods = await generateLodFiles(srcPath, assets, stem);
+          return send({ lods, files: active() });
         }
         case "cancel":
           if (!job.busy) return send({ ok: true });
@@ -786,6 +920,9 @@ const server = createServer(async (req, res) => {
             blender: fs.existsSync(blend) ? blenderInfo.version || "Hazır" : "",
             cpu: fs.existsSync("engines/tripo/triposr-encoder/fp32.onnx"),
             gpu: fs.existsSync("engines/trellis-models/tex_dec.gguf"),
+            birefnet:
+              fs.existsSync("engines/trellis/trellis-cli.exe") &&
+              fs.existsSync("engines/trellis-models/birefnet.gguf"),
             skin: fs.existsSync("engines/skin/runtime/bin/skintokens-cli"),
           });
         case "make":
@@ -876,7 +1013,7 @@ const server = createServer(async (req, res) => {
     send({ error: e.message }, 400);
   }
 });
-server.listen(47639, "127.0.0.1");
+server.listen(port, "127.0.0.1");
 setInterval(() => {
   if (!job.busy && Date.now() - last > 180000) process.exit(0);
 }, 20000).unref();
