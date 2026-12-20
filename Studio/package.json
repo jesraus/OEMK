@@ -9,7 +9,7 @@
     "three": "^0.187.0"
   },
   "name": "oemk",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "private": true,
   "scripts": {
     "test": "node --test test.mjs",

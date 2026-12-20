@@ -45,14 +45,14 @@ $("help").onclick = () =>
 $("about").onclick = async () => {
   const info = await api("about").catch(() => ({
     name: "OEMK",
-    version: "1.5.2",
+    version: "1.5.3",
     license: "MIT",
     repo: "https://github.com/jesraus/OEMK",
     installDoc: "",
     sourcesDoc: "",
   }));
   dialog(
-    "OEMK " + (info.version || "1.5.2") + " · Tamamen Açık Kaynak",
+    "OEMK " + (info.version || "1.5.3") + " · Tamamen Açık Kaynak",
     "OEMK (MIT Lisansı) ücretsiz, çevrimdışı çalışan ve tamamen açık kaynaklı yerel 3D üretim atölyesidir.",
     "",
     true,
@@ -419,7 +419,20 @@ function settings() {
           ];
     for (let i = 0; i < 4; i++) qOpts[i].textContent = labelsByEngine[i];
   }
-  $("accelerateWrap").hidden = flat() || $("engine").value !== "cpu";
+  const eng = $("engine").value;
+  const engMissing =
+    !flat() &&
+    ((eng === "gpu" && !state.gpu) || (eng === "cpu" && !state.cpu));
+  $("setupNotice").hidden = !engMissing;
+  if (engMissing) {
+    $("setupText").textContent =
+      !state.gpu && !state.cpu
+        ? "Görselden 3D motorları (TRELLIS.2 / TripoSR) henüz kurulu değil. Logo/Yazı ve hazır GLB işlemleri doğrudan çalışır."
+        : eng === "gpu"
+          ? "TRELLIS.2 GPU motoru henüz kurulu değil. Kurulum.bat ile kurabilir veya TripoSR CPU seçebilirsin."
+          : "TripoSR CPU motoru henüz kurulu değil. Kurulum.bat ile kurabilir veya TRELLIS.2 GPU seçebilirsin.";
+  }
+  $("accelerateWrap").hidden = flat() || eng !== "cpu";
   $("trellisTune").hidden = flat() || $("engine").value !== "gpu";
   $("bgRemoveBtn").hidden =
     flat() || $("engine").value === "base" || !state.birefnet;
@@ -456,6 +469,10 @@ function settings() {
   info();
 }
 $("engine").onchange = $("mode").onchange = $("propLock").onchange = settings;
+$("runSetup").onclick = async () => {
+  await api("setup");
+  toast("Kurulum.bat açıldı · Kurulum bitince sayfayı yenile");
+};
 $("randSeed").onclick = () => {
   $("seed").value = String(Math.floor(100000 + Math.random() * 899999));
 };
@@ -1738,7 +1755,22 @@ function sync(s) {
   if (s.projects.some((p) => p.root === saved)) $("projects").value = saved;
   target();
   $("status").textContent =
-    s.cpu && s.gpu && s.skin ? "Yerel motorlar hazır" : "Kurulumu kontrol et";
+    s.cpu && s.gpu
+      ? "Yerel motorlar hazır"
+      : s.gpu
+        ? "TRELLIS.2 GPU hazır"
+        : s.cpu
+          ? "TripoSR CPU hazır"
+          : "Motor kurulumu gerekli";
+  const engOpts = $("engine").options;
+  if (engOpts.length >= 2) {
+    engOpts[0].textContent = s.gpu
+      ? "TRELLIS.2 · GPU PBR (En Net · Önerilen)"
+      : "TRELLIS.2 · GPU PBR (Kurulu değil)";
+    engOpts[1].textContent = s.cpu
+      ? "TripoSR · Hızlı CPU (Taslak)"
+      : "TripoSR · Hızlı CPU (Kurulu değil)";
+  }
 }
 $("add").onclick = async () => {
   const { dir } = await api("add");
@@ -1971,7 +2003,9 @@ $("quit").onclick = async () => {
 settings();
 hardware();
 sync(await api("state"));
-if (!state.gpu && $("engine").value === "gpu") $("engine").value = "cpu";
+if (!state.gpu && $("engine").value === "gpu") {
+  $("engine").value = state.cpu ? "cpu" : "gpu";
+}
 settings();
 await load(state.files.includes("Ev.glb") ? "Ev.glb" : state.files[0]);
 if (state.job.busy) follow();

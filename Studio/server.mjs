@@ -250,9 +250,19 @@ async function generate(data) {
     const img = prep.path;
     const threadCount = String(Math.max(2, cpus().length));
     if (engine === "gpu") {
+      const trellisExe = resolve("engines/trellis/trellis-cli.exe");
+      const trellisModels = resolve("engines/trellis-models");
+      if (
+        !fs.existsSync(trellisExe) ||
+        !fs.existsSync(join(trellisModels, "tex_dec.gguf"))
+      ) {
+        throw Error(
+          "TRELLIS.2 GPU motoru henüz kurulu değil.\n\nSol paneldeki '⬇ Motorları Kur (Kurulum.bat)' düğmesine tıklayıp [3] CPU + NVIDIA GPU seçeneğini kur (veya kuruluysa TripoSR CPU motorunu seç).",
+        );
+      }
       const has1024 =
-        fs.existsSync(resolve("engines/trellis-models/shape_flow_1024.gguf")) &&
-        fs.existsSync(resolve("engines/trellis-models/tex_flow_1024.gguf"));
+        fs.existsSync(join(trellisModels, "shape_flow_1024.gguf")) &&
+        fs.existsSync(join(trellisModels, "tex_flow_1024.gguf"));
       const use1024 = has1024 && (preset === "high" || preset === "ultra");
       job.stage = use1024
         ? "TRELLIS.2 · 1024 Yüksek Netlik GPU hazırlanıyor"
@@ -261,7 +271,7 @@ async function generate(data) {
         img,
         glb,
         "--models",
-        resolve("engines/trellis-models"),
+        trellisModels,
         "--res",
         use1024 ? "1024" : "512",
         "--require-gpu",
@@ -301,15 +311,20 @@ async function generate(data) {
       } else if (data.guidance === "max") {
         trellisArgs.push("--gss", "9.5", "--gsh", "10.5");
       }
-      await run(
-        resolve("engines/trellis/trellis-cli.exe"),
-        trellisArgs,
-        dir,
-        true,
-      );
+      await run(trellisExe, trellisArgs, dir, true);
       // Clean up huge temporary .ply point cloud generated alongside base.glb to save disk space
       fs.rmSync(join(dir, "base.ply"), { force: true });
     } else {
+      const modeladoExe = resolve("engines/modelado/modelado-cli.exe");
+      const tripoDir = resolve("engines/tripo");
+      if (
+        !fs.existsSync(modeladoExe) ||
+        !fs.existsSync(join(tripoDir, "triposr-encoder/fp32.onnx"))
+      ) {
+        throw Error(
+          "TripoSR CPU motoru henüz kurulu değil.\n\nGörselden 3D üretmek için '⬇ Motorları Kur (Kurulum.bat)' düğmesine tıklayıp [2] CPU veya [3] GPU kurulumunu tamamla. (Logo/Yazı ve hazır GLB işlemleri kurulum gerekmeden çalışır.)",
+        );
+      }
       job.stage = "TripoSR · İşlemci hazırlanıyor";
       const modeladoArgs = [
         "object",
@@ -319,7 +334,7 @@ async function generate(data) {
         "--provider",
         data.accelerate ? "auto" : "cpu",
         "--models",
-        resolve("engines/tripo"),
+        tripoDir,
         "--resolution",
         preset === "fast"
           ? "192"
@@ -332,12 +347,7 @@ async function generate(data) {
         preset === "high" || preset === "ultra" ? "1" : "2",
       ];
       if (prep.preMatted) modeladoArgs.push("--keep-background");
-      await run(
-        resolve("engines/modelado/modelado-cli.exe"),
-        modeladoArgs,
-        dir,
-        true,
-      );
+      await run(modeladoExe, modeladoArgs, dir, true);
     }
   } else fs.copyFileSync(model(source), glb);
 
@@ -723,7 +733,7 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.5.2",
+            version: "1.5.3",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),
@@ -912,6 +922,17 @@ const server = createServer(async (req, res) => {
             path: dest,
           });
         }
+        case "setup": {
+          const bat = resolve("..", "Kurulum.bat");
+          if (!fs.existsSync(bat))
+            throw Error("Kurulum.bat klasörde bulunamadı.");
+          spawn("cmd.exe", ["/c", "start", "", bat], {
+            cwd: resolve(".."),
+            detached: true,
+            stdio: "ignore",
+          }).unref();
+          return send({ ok: true });
+        }
         case "state":
           return send({
             job,
@@ -919,8 +940,12 @@ const server = createServer(async (req, res) => {
             files: active(),
             protected: [...PROTECTED_ASSETS],
             blender: fs.existsSync(blend) ? blenderInfo.version || "Hazır" : "",
-            cpu: fs.existsSync("engines/tripo/triposr-encoder/fp32.onnx"),
-            gpu: fs.existsSync("engines/trellis-models/tex_dec.gguf"),
+            cpu:
+              fs.existsSync("engines/modelado/modelado-cli.exe") &&
+              fs.existsSync("engines/tripo/triposr-encoder/fp32.onnx"),
+            gpu:
+              fs.existsSync("engines/trellis/trellis-cli.exe") &&
+              fs.existsSync("engines/trellis-models/tex_dec.gguf"),
             birefnet:
               fs.existsSync("engines/trellis/trellis-cli.exe") &&
               fs.existsSync("engines/trellis-models/birefnet.gguf"),

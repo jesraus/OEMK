@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## v1.5.3 · 21 Aralık 2026
+
+- **Eksik Motor (`trellis-cli.exe ENOENT` / `modelado-cli.exe ENOENT`) Koruması & Uygulama İçi Kurulum Düğmesi (`server.mjs`, `app.js`)**:
+  - `state.gpu` ve `state.cpu` kontrolleri artık hem `.exe` ikilisini hem model ağırlıklarını birlikte doğrular; kurulu olmayan motorlar menüde `(Kurulu değil)` olarak işaretlenir.
+  - Kurulu olmayan bir motorla üretim başlatılırsa ham `spawn ... ENOENT` yerine anlaşılır Türkçe yönlendirme gösterilir.
+  - Sol panele eksik motor durumunda otomatik görünen **`⬇ Motorları Kur (Kurulum.bat)`** tek tıkla kurulum düğmesi (`/api/setup`) eklendi.
+
 ## v1.5.2 · 21 Aralık 2026
 
 - **`OEMK.exe` "Yanıt Vermiyor" Donma Düzeltmesi (`launcher.cs`)**:
