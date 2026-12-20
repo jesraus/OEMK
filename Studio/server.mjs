@@ -18,8 +18,48 @@ import { prepareInputImage } from "./preprocess.mjs";
 process.chdir(dirname(fileURLToPath(import.meta.url)));
 const origin = "http://127.0.0.1:47639",
   token = randomBytes(28).toString("hex");
-const assets = resolve("assets"),
-  blend = "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe";
+const assets = resolve("assets");
+function findBlender() {
+  const roots = [
+    "C:/Program Files/Blender Foundation",
+    "C:/Program Files (x86)/Blender Foundation",
+  ];
+  const found = [];
+  for (const r of roots) {
+    if (!fs.existsSync(r)) continue;
+    for (const d of fs.readdirSync(r, { withFileTypes: true })) {
+      if (!d.isDirectory()) continue;
+      const exe = join(r, d.name, "blender.exe");
+      if (fs.existsSync(exe)) {
+        const m = d.name.match(/(\d+(?:\.\d+)*)/);
+        found.push({ path: exe, version: m ? m[1] : d.name });
+      }
+    }
+  }
+  found.sort((a, b) =>
+    b.version.localeCompare(a.version, undefined, { numeric: true }),
+  );
+  if (found.length) return found[0];
+  return {
+    path: "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe",
+    version: "",
+  };
+}
+const blenderInfo = findBlender();
+const blend = blenderInfo.path;
+const PROTECTED_ASSETS = new Set([
+  "Atlas.glb",
+  "Atlas-Pro.glb",
+  "Atlas-Mobile.glb",
+  "Atlas-Light.glb",
+  "Atlas-PBR.glb",
+  "Atlas-TRELLIS.glb",
+  "Atlas-CPU.glb",
+  "Atlas-SkinTokens.glb",
+  "Ev.glb",
+  "OEMK.glb",
+  "Yazi.glb",
+]);
 const runDir = resolve("runs");
 fs.mkdirSync(runDir, { recursive: true });
 fs.mkdirSync("Deneme", { recursive: true });
@@ -36,9 +76,25 @@ const model = (name) => {
   if (!active().includes(name)) throw Error("Model bulunamadı.");
   return join(assets, name);
 };
-let job = { busy: false },
+let job = { busy: false, percent: 0 },
+  activeChild = null,
+  cancelledJob = false,
   last = Date.now(),
   hw = {};
+function killActiveChild() {
+  const c = activeChild;
+  activeChild = null;
+  if (!c || c.killed || !c.pid) return;
+  try {
+    spawn("taskkill.exe", ["/PID", String(c.pid), "/T", "/F"], {
+      windowsHide: true,
+      stdio: "ignore",
+    });
+  } catch {}
+  try {
+    c.kill("SIGKILL");
+  } catch {}
+}
 function scan() {
   return run("powershell.exe", [
     "-NoProfile",
@@ -55,14 +111,19 @@ function scan() {
 let scanned = scan();
 function run(exe, args, cwd = process.cwd(), stage = false) {
   return new Promise((ok, no) => {
+    if (stage && cancelledJob) return no(Error("Üretim iptal edildi."));
     const p = spawn(exe, args, { cwd, windowsHide: true });
+    if (stage) activeChild = p;
     let logs = "";
     const log = (b) => {
       const l = b.toString();
       logs = (logs + l).slice(-4500);
       if (stage) {
-        let m = l.match(/\[(\d+)\/[67]\]/);
-        if (m)
+        let m = l.match(/\[(\d+)\/([67])\]/);
+        if (m) {
+          const step = +m[1],
+            total = +m[2];
+          job.percent = Math.min(82, Math.round(12 + (step / total) * 70));
           job.stage =
             "TRELLIS.2 · " +
             [
@@ -74,23 +135,36 @@ function run(exe, args, cwd = process.cwd(), stage = false) {
               "Yüzey çıkarılıyor",
               "Doku üretiliyor",
               "GLB kaydediliyor",
-            ][+m[1]];
-        if (
-          /Encoding|SamplingDensity|ExtractingSurface|Colouring|ProjectingPhoto/.test(
-            l,
-          )
-        )
-          job.stage = "TripoSR · Model işleniyor";
+            ][step];
+        }
+        if (/Encoding/.test(l)) {
+          job.stage = "TripoSR · Görsel kodlanıyor";
+          job.percent = 24;
+        } else if (/SamplingDensity/.test(l)) {
+          job.stage = "TripoSR · 3B hacim örnekleniyor";
+          job.percent = 48;
+        } else if (/ExtractingSurface/.test(l)) {
+          job.stage = "TripoSR · Yüzey çıkarılıyor";
+          job.percent = 66;
+        } else if (/Colouring|ProjectingPhoto/.test(l)) {
+          job.stage = "TripoSR · Renk ve doku aktarılıyor";
+          job.percent = 78;
+        }
       }
     };
     p.stdout.on("data", log);
     p.stderr.on("data", log);
-    p.on("error", no);
-    p.on("exit", (code) =>
-      code === 0
+    p.on("error", (err) => {
+      if (activeChild === p) activeChild = null;
+      no(err);
+    });
+    p.on("exit", (code) => {
+      if (activeChild === p) activeChild = null;
+      if (stage && cancelledJob) return no(Error("Üretim iptal edildi."));
+      return code === 0
         ? ok(logs.trim())
-        : no(Error(logs.slice(-420) || "İşlem tamamlanamadı. Kod " + code)),
-    );
+        : no(Error(logs.slice(-420) || "İşlem tamamlanamadı. Kod " + code));
+    });
   });
 }
 async function generate(data) {
@@ -105,6 +179,14 @@ async function generate(data) {
     ? rawPropMode
     : "none";
   const propLock = ["left", "right"].includes(propMode) ? propMode : "none";
+  const jointAdjust =
+    data.jointAdjust && typeof data.jointAdjust === "object"
+      ? {
+          shoulder: Number(data.jointAdjust.shoulder) || 0,
+          hip: Number(data.jointAdjust.hip) || 0,
+          knee: Number(data.jointAdjust.knee) || 0,
+        }
+      : {};
   const preset = ["fast", "normal", "high"].includes(data.preset)
     ? data.preset
     : data.high
@@ -140,6 +222,7 @@ async function generate(data) {
       return { file };
     }
     job.stage = "Görsel optimize ediliyor";
+    job.percent = 8;
     const prepImg = join(dir, "prepared.png");
     const prep = await prepareInputImage(rawImg, prepImg, {
       forcePreMatted: Boolean(data.cleaned),
@@ -287,8 +370,9 @@ async function generate(data) {
           " animasyon korundu.",
       };
     }
-    job.stage = "İskelet ve beş hareket hesaplanıyor";
-    const res = await extractSkeleton(glb, skelOut, { propLock });
+    job.stage = "İskelet ve hareketler hesaplanıyor";
+    job.percent = 70;
+    const res = await extractSkeleton(glb, skelOut, { propLock, jointAdjust });
     if (res.skipped) {
       const origFile = id + "-Original.glb";
       fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
@@ -337,14 +421,18 @@ async function generate(data) {
       };
     }
     job.stage = "Oyun için sadeleştiriliyor";
+    job.percent = 84;
     await optimize(glb, light, budget);
+    if (cancelledJob) throw Error("Üretim iptal edildi.");
     job.stage =
       propMode === "remove" || propMode === "detach"
         ? "El/sırt eşyaları ayrılıyor ve iskelet hazırlanıyor"
-        : "Uyarlanmış iskelet, beş hareket ve ayrı iskelet üretiliyor";
+        : "Uyarlanmış iskelet, 10 hareket ve ayrı iskelet üretiliyor";
+    job.percent = 92;
     const res = await rig(light, out, {
       propLock,
       propMode,
+      jointAdjust,
       skeletonDst: skelOut,
       propsDst: propMode === "detach" ? propsOut : null,
       keepOriginalOnUnreliable: false,
@@ -406,14 +494,18 @@ async function generate(data) {
       };
     }
     job.stage = "Oyun için sadeleştiriliyor";
+    job.percent = 84;
     await optimize(glb, light, budget);
+    if (cancelledJob) throw Error("Üretim iptal edildi.");
     job.stage =
       propMode === "remove" || propMode === "detach"
-        ? "El/sırt eşyaları ayrılıyor ve 5 hareket ekleniyor"
-        : "İskelet ve beş hareket ekleniyor";
+        ? "El/sırt eşyaları ayrılıyor ve 10 hareket ekleniyor"
+        : "İskelet ve 10 hareket ekleniyor";
+    job.percent = 92;
     const res = await rig(light, out, {
       propLock,
       propMode,
+      jointAdjust,
       propsDst: propMode === "detach" ? propsOut : null,
       keepOriginalOnUnreliable: false,
     });
@@ -528,6 +620,33 @@ const server = createServer(async (req, res) => {
     if (route.startsWith("/api/")) {
       if (req.headers["x-oemk"] !== token || req.method !== "POST")
         return send({}, 403);
+      if (route === "/api/import") {
+        const chunks = [];
+        let size = 0;
+        for await (const b of req) {
+          if ((size += b.length) > 65000000)
+            throw Error("En fazla 60 MB boyutunda GLB yüklenebilir.");
+          chunks.push(b);
+        }
+        const raw = Buffer.concat(chunks);
+        if (raw.length < 20 || raw.readUInt32LE(0) !== 0x46546c67)
+          throw Error("Geçerli bir ikili GLB dosyası seç.");
+        const rawName = decodeURIComponent(
+          String(req.headers["x-oemk-name"] || "Model"),
+        );
+        const clean =
+          rawName
+            .replace(/\.glb$/i, "")
+            .normalize("NFKD")
+            .replace(/[^a-zA-Z0-9_-]/g, "")
+            .slice(0, 32) || "Model";
+        let file = clean + ".glb";
+        let n = 1;
+        while (fs.existsSync(join(assets, file)))
+          file = clean + "-" + ++n + ".glb";
+        fs.writeFileSync(join(assets, file), raw, { flag: "wx" });
+        return send({ file });
+      }
       const chunks = [];
       let size = 0;
       for await (const b of req) {
@@ -544,12 +663,45 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.2.0",
+            version: "1.3.0",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),
             sourcesDoc: readDocText("KAYNAKLAR.md"),
           });
+        }
+        case "cancel":
+          if (!job.busy) return send({ ok: true });
+          cancelledJob = true;
+          job.stage = "İptal ediliyor…";
+          killActiveChild();
+          return send({ ok: true });
+        case "delete": {
+          if (job.busy) throw Error("Üretim sürerken silinemez.");
+          const name = String(data.file || "");
+          if (PROTECTED_ASSETS.has(name))
+            throw Error("Yerleşik örnek modeller silinemez.");
+          const target = model(name);
+          fs.unlinkSync(target);
+          return send({ ok: true, files: active() });
+        }
+        case "rename": {
+          if (job.busy) throw Error("Üretim sürerken ad değiştirilemez.");
+          const oldName = String(data.file || "");
+          if (PROTECTED_ASSETS.has(oldName))
+            throw Error("Yerleşik örnek modellerin adı değiştirilemez.");
+          const srcPath = model(oldName);
+          const clean = String(data.newName || "")
+            .replace(/\.glb$/i, "")
+            .normalize("NFKD")
+            .replace(/[^a-zA-Z0-9_-]/g, "")
+            .slice(0, 36);
+          if (!clean) throw Error("Geçerli bir model adı gir.");
+          const newFile = clean + ".glb";
+          const dstPath = join(assets, newFile);
+          if (fs.existsSync(dstPath)) throw Error("Bu adda bir model zaten var.");
+          fs.renameSync(srcPath, dstPath);
+          return send({ ok: true, file: newFile, files: active() });
         }
         case "theme":
           fs.writeFileSync("theme.txt", data.dark ? "dark" : "light");
@@ -560,6 +712,8 @@ const server = createServer(async (req, res) => {
         case "blend": {
           const f = model(data.file);
           if (job.busy) throw Error("Üretimin bitmesini bekle.");
+          if (!fs.existsSync(blend))
+            throw Error("Kurulu Blender bulunamadı. Blender kurup tekrar dene.");
           const dest = join(
             assets,
             data.file.slice(0, -4) + "-" + Date.now().toString(36) + ".blend",
@@ -588,18 +742,22 @@ const server = createServer(async (req, res) => {
             job,
             projects: projects(),
             files: active(),
+            protected: [...PROTECTED_ASSETS],
+            blender: fs.existsSync(blend) ? blenderInfo.version || "Hazır" : "",
             cpu: fs.existsSync("engines/tripo/triposr-encoder/fp32.onnx"),
             gpu: fs.existsSync("engines/trellis-models/tex_dec.gguf"),
             skin: fs.existsSync("engines/skin/runtime/bin/skintokens-cli"),
           });
         case "make":
           if (job.busy) throw Error("Mevcut üretim tamamlanana kadar bekle.");
-          job = { busy: true, stage: "Hazırlanıyor", start: Date.now() };
+          cancelledJob = false;
+          job = { busy: true, stage: "Hazırlanıyor", percent: 4, start: Date.now() };
           generate(data)
             .then(
               (result) =>
                 (job = {
                   busy: false,
+                  percent: 100,
                   file: result.file,
                   variants: result.variants || null,
                   warning: result.warning || "",
@@ -609,7 +767,14 @@ const server = createServer(async (req, res) => {
             )
             .catch(
               (e) =>
-                (job = { busy: false, error: e.message, start: job.start }),
+                (job = {
+                  busy: false,
+                  percent: 0,
+                  cancelled: cancelledJob,
+                  error: cancelledJob ? "" : e.message,
+                  info: cancelledJob ? "Üretim iptal edildi." : "",
+                  start: job.start,
+                }),
             );
           return send(job);
         case "add": {
@@ -622,7 +787,8 @@ const server = createServer(async (req, res) => {
         case "open": {
           const f = model(data.file);
           if (data.blender) {
-            if (!fs.existsSync(blend)) throw Error("Blender 5.2 bulunamadı.");
+            if (!fs.existsSync(blend))
+              throw Error("Kurulu Blender bulunamadı.");
             spawn(
               blend,
               [

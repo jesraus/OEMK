@@ -829,6 +829,38 @@ export function analyzeCharacter(doc, opts = {}) {
     RightToeBase: legs[-1].toe.clone(),
   };
 
+  // Optional user fine-tuning offsets (-15..+15 %)
+  const adj = opts.jointAdjust || {};
+  const shAdj = clamp(Number(adj.shoulder) || 0, -15, 15) * 0.0022;
+  const hipAdj = clamp(Number(adj.hip) || 0, -15, 15) * 0.003;
+  const kneeAdj = clamp(Number(adj.knee) || 0, -15, 15) * 0.003;
+  if (shAdj) {
+    for (const s of [1, -1]) {
+      const k = s > 0 ? "Left" : "Right";
+      const dx = s * shAdj;
+      joints[k + "UpperArm"].x = s * clamp(Math.abs(joints[k + "UpperArm"].x) + shAdj, 0.06, 0.26);
+      joints[k + "ForeArm"].x += dx;
+      joints[k + "Hand"].x += dx;
+      arms[s].sh.copy(joints[k + "UpperArm"]);
+      arms[s].elbow.copy(joints[k + "ForeArm"]);
+      arms[s].hand.copy(joints[k + "Hand"]);
+      arms[s].handTip.x += dx;
+    }
+  }
+  if (hipAdj) {
+    joints.Hips.y = clamp(joints.Hips.y + hipAdj, 0.36, 0.58);
+    joints.LeftUpLeg.y = clamp(joints.LeftUpLeg.y + hipAdj, 0.34, 0.56);
+    joints.RightUpLeg.y = clamp(joints.RightUpLeg.y + hipAdj, 0.34, 0.56);
+    legs[1].upLeg.y = joints.LeftUpLeg.y;
+    legs[-1].upLeg.y = joints.RightUpLeg.y;
+  }
+  if (kneeAdj) {
+    joints.LeftLeg.y = clamp(joints.LeftLeg.y + kneeAdj, 0.14, joints.LeftUpLeg.y - 0.06);
+    joints.RightLeg.y = clamp(joints.RightLeg.y + kneeAdj, 0.14, joints.RightUpLeg.y - 0.06);
+    legs[1].leg.y = joints.LeftLeg.y;
+    legs[-1].leg.y = joints.RightLeg.y;
+  }
+
   return {
     reliable,
     reasons,
@@ -977,8 +1009,13 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
     ["Idle", 3],
     ["Walk", 1.08],
     ["Run", 0.72],
+    ["Jump", 0.85],
+    ["Fall", 0.9],
+    ["Crouch", 2.0],
     ["Wave", 2.4],
     ["Attack", 1.1],
+    ["Hit", 0.55],
+    ["Death", 1.2],
   ]) {
     clipNames.push(name);
     const anim = doc.createAnimation(name);
@@ -1008,6 +1045,11 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
 
     const run = name === "Run";
     const moving = run || name === "Walk";
+    const isJump = name === "Jump";
+    const isFall = name === "Fall";
+    const isCrouch = name === "Crouch";
+    const isHit = name === "Hit";
+    const isDeath = name === "Death";
     const data = {};
     const prevQ = {};
     const trans = [];
@@ -1030,36 +1072,63 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
       const attack = name === "Attack" ? Math.sin(Math.PI * f) ** 4 : 0;
       const wave =
         name === "Wave" ? Math.min(1, Math.sin(Math.PI * f) * 2) ** 2 : 0;
+      // Jump phase: anticipation dip -> airborne arc -> landing dip
+      const jumpArc = isJump ? Math.sin(Math.PI * clamp((f - 0.14) / 0.72, 0, 1)) : 0;
+      const jumpDip = isJump
+        ? (f < 0.16 ? Math.sin((f / 0.16) * Math.PI) : 0) +
+          (f > 0.84 ? Math.sin(((f - 0.84) / 0.16) * Math.PI) : 0)
+        : 0;
+      const hitAmt = isHit ? Math.sin(Math.PI * f) ** 1.4 : 0;
+      const deathAmt = isDeath ? Math.min(1, f * 1.35) ** 1.8 : 0;
 
       const pos = by.Hips.pos.clone();
-      pos.y +=
-        H *
-        (groundLift +
-          (moving ? (run ? 0.042 : 0.016) * sn * sn - 0.008 : 0.004 * sn));
+      let dy = groundLift;
+      if (moving) dy += (run ? 0.042 : 0.016) * sn * sn - 0.008;
+      else if (isJump) dy += jumpArc * 0.24 - jumpDip * 0.075;
+      else if (isFall) dy += 0.06 + 0.018 * sn;
+      else if (isCrouch) dy += -0.145 + 0.008 * sn;
+      else if (isHit) dy += -0.025 * hitAmt;
+      else if (isDeath) dy += -by.Hips.v.y * 0.78 * deathAmt;
+      else dy += 0.004 * sn;
+      pos.y += H * dy;
       pos.x += H * (moving ? 0.011 * sn : 0);
+      if (isHit) pos.z -= H * 0.045 * hitAmt;
+      if (isDeath) pos.z -= H * 0.28 * deathAmt;
       trans.push(pos.x, pos.y, pos.z);
 
       pushQ(
         "Hips",
-        eQ(run ? 0.1 : 0, moving ? 0.085 * c : 0, moving ? 0.03 * sn : 0),
+        eQ(
+          (run ? 0.1 : 0) +
+            (isCrouch ? 0.22 : 0) +
+            (isJump ? 0.14 * jumpDip - 0.08 * jumpArc : 0) -
+            0.28 * hitAmt -
+            1.46 * deathAmt,
+          moving ? 0.085 * c : isHit ? 0.18 * hitAmt : 0,
+          moving ? 0.03 * sn : isDeath ? 0.12 * deathAmt : 0,
+        ),
       );
       pushQ(
         "Spine",
-        eQ(attack * 0.16, attack * -0.34 * (-attackSide), 0),
+        eQ(
+          attack * 0.16 + (isCrouch ? 0.26 : 0) - 0.25 * hitAmt,
+          attack * -0.34 * (-attackSide),
+          0,
+        ),
       );
       pushQ(
         "Chest",
         eQ(
-          0.016 * sn,
+          0.016 * sn + (isCrouch ? 0.14 : 0) - 0.18 * hitAmt,
           moving ? -0.19 * c : 0.032 * sn,
           -wave * 0.07 * waveSide,
         ),
       );
-      pushQ("Neck", eQ(0, 0, 0));
+      pushQ("Neck", eQ(isCrouch ? -0.22 : 0, 0, 0));
       pushQ(
         "Head",
         eQ(
-          -0.02 * sn - (run ? 0.08 : 0),
+          -0.02 * sn - (run ? 0.08 : 0) - (isCrouch ? 0.18 : 0) - 0.28 * hitAmt + 0.22 * deathAmt,
           moving ? 0.075 * c : 0.08 * sn,
           wave * 0.075 * waveSide,
         ),
@@ -1075,19 +1144,35 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
         const isLocked = s === lockSide;
 
         // Legs: canonical sagittal pose composed over bind-angle compensation
-        const qUpLegAnim = eQ(
-          moving
-            ? -(run ? 0.68 : 0.41) * ph - (run ? 0.44 : 0.22) * lift
-            : -0.04 * attack,
-          0,
-          0,
-        );
-        const qLegAnim = eQ(
-          moving ? (run ? 1.08 : 0.54) * lift + 0.045 : attack * 0.18,
-          0,
-          0,
-        );
-        const qFootAnim = eQ(moving ? -0.42 * lift + 0.18 * ph : 0, 0, 0);
+        let upLegX = moving
+          ? -(run ? 0.68 : 0.41) * ph - (run ? 0.44 : 0.22) * lift
+          : -0.04 * attack;
+        let legX = moving ? (run ? 1.08 : 0.54) * lift + 0.045 : attack * 0.18;
+        let footX = moving ? -0.42 * lift + 0.18 * ph : 0;
+
+        if (isJump) {
+          upLegX = -0.58 * jumpArc - 0.42 * jumpDip + (s > 0 ? -0.1 : 0.06) * jumpArc;
+          legX = 0.96 * jumpArc + 0.78 * jumpDip;
+          footX = 0.35 * jumpArc - 0.3 * jumpDip;
+        } else if (isFall) {
+          upLegX = -0.34 + 0.14 * sn * s;
+          legX = 0.62 - 0.12 * sn * s;
+          footX = 0.28;
+        } else if (isCrouch) {
+          upLegX = -0.82;
+          legX = 1.48;
+          footX = -0.58;
+        } else if (isHit) {
+          upLegX = -0.14 * hitAmt;
+          legX = 0.22 * hitAmt;
+        } else if (isDeath) {
+          upLegX = -0.12 * deathAmt;
+          legX = 0.18 * deathAmt;
+        }
+
+        const qUpLegAnim = eQ(upLegX, 0, isDeath ? s * 0.14 * deathAmt : 0);
+        const qLegAnim = eQ(legX, 0, 0);
+        const qFootAnim = eQ(footX, 0, 0);
 
         pushQ(k + "UpLeg", qUpLegAnim.clone().multiply(cm.qUpLeg));
         pushQ(
@@ -1100,25 +1185,45 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
         );
 
         // Arms: canonical relaxed/swinging pose composed over bind-angle compensation
-        // Positive s*z moves straight-down (0,-1,0) outward away from torso!
         const swingScale = isLocked ? 0.52 : 1.0;
         const armOut = moving ? 0.17 : 0.21;
-        const qUpArmAnim = eQ(
+        let upArmX =
           (moving ? (run ? 0.76 : 0.43) * ph * swingScale : 0.025 * sn) -
-            1.42 * a -
-            0.22 * v,
-          0,
-          s * (armOut + v * 2.15 + a * 0.14 + (isLocked ? 0.07 : 0)),
-        );
-        const qForeArmAnim = eQ(
+          1.42 * a -
+          0.22 * v;
+        let upArmZ = s * (armOut + v * 2.15 + a * 0.14 + (isLocked ? 0.07 : 0));
+        let foreArmX =
           (isLocked
             ? -(run ? 0.85 : 0.42)
             : -(run ? 0.94 : moving ? 0.28 : 0.14)) -
-            (isLocked ? 0.02 : 0.07) * sn -
-            0.42 * a,
-          0,
-          s * v * (0.45 + 0.32 * Math.sin(t * 3)),
-        );
+          (isLocked ? 0.02 : 0.07) * sn -
+          0.42 * a;
+        let foreArmZ = s * v * (0.45 + 0.32 * Math.sin(t * 3));
+
+        if (isJump) {
+          upArmX = -0.95 * jumpArc + 0.32 * jumpDip;
+          upArmZ = s * (armOut + 0.65 * jumpArc);
+          foreArmX = -0.68 * jumpArc - 0.25 * jumpDip;
+        } else if (isFall) {
+          upArmX = -0.55 + 0.18 * sn * s;
+          upArmZ = s * (1.15 + 0.15 * c);
+          foreArmX = -0.45;
+        } else if (isCrouch) {
+          upArmX = -0.32;
+          upArmZ = s * 0.26;
+          foreArmX = -0.78;
+        } else if (isHit) {
+          upArmX = -0.38 * hitAmt;
+          upArmZ = s * (armOut + 0.58 * hitAmt);
+          foreArmX = -0.42 * hitAmt;
+        } else if (isDeath) {
+          upArmX = -0.15 * deathAmt;
+          upArmZ = s * (armOut + 0.72 * deathAmt);
+          foreArmX = -0.18 * deathAmt;
+        }
+
+        const qUpArmAnim = eQ(upArmX, 0, upArmZ);
+        const qForeArmAnim = eQ(foreArmX, 0, foreArmZ);
         const qHandAnim = isLocked
           ? new Quaternion()
           : eQ(0, 0.08 * sn, s * v * 0.24 * Math.sin(t * 3));
@@ -1740,8 +1845,164 @@ function bakeSingleMeshNode(doc) {
   return { node, primaryMesh };
 }
 
+function splitTriConnectedComponents(prim, triList) {
+  if (!triList.length) return [];
+  const idxAcc = prim.getIndices();
+  const getIdx = idxAcc ? (k) => idxAcc.getScalar(k) : (k) => k;
+  const vToTris = new Map();
+  for (let i = 0; i < triList.length; i++) {
+    const t = triList[i];
+    for (let k = 0; k < 3; k++) {
+      const v = getIdx(t * 3 + k);
+      let arr = vToTris.get(v);
+      if (!arr) vToTris.set(v, (arr = []));
+      arr.push(i);
+    }
+  }
+  const visited = new Uint8Array(triList.length);
+  const comps = [];
+  for (let i = 0; i < triList.length; i++) {
+    if (visited[i]) continue;
+    visited[i] = 1;
+    const queue = [i];
+    const comp = [];
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      const t = triList[cur];
+      comp.push(t);
+      for (let k = 0; k < 3; k++) {
+        const v = getIdx(t * 3 + k);
+        const nbrs = vToTris.get(v);
+        if (!nbrs) continue;
+        for (const ni of nbrs) {
+          if (!visited[ni]) {
+            visited[ni] = 1;
+            queue.push(ni);
+          }
+        }
+      }
+    }
+    if (comp.length >= 3) comps.push(comp);
+  }
+  return comps;
+}
+
+function capCutBoundaries(doc, prim, keepTris, removedTris) {
+  if (!keepTris.length || !removedTris.length) return 0;
+  const idxAcc = prim.getIndices();
+  const posAttr = prim.getAttribute("POSITION");
+  if (!posAttr) return 0;
+  const getIdx = idxAcc ? (k) => idxAcc.getScalar(k) : (k) => k;
+  const edgeKey = (a, b) => a + "_" + b;
+
+  // Collect directed edges on removed prop triangles
+  const removedEdges = new Set();
+  for (const t of removedTris) {
+    const i0 = getIdx(t * 3);
+    const i1 = getIdx(t * 3 + 1);
+    const i2 = getIdx(t * 3 + 2);
+    removedEdges.add(edgeKey(i0, i1));
+    removedEdges.add(edgeKey(i1, i2));
+    removedEdges.add(edgeKey(i2, i0));
+  }
+
+  // Find kept edges whose opposite belonged to a removed prop triangle (true cut edges)
+  const nextMap = new Map();
+  const cutEdges = [];
+  for (const t of keepTris) {
+    const verts = [getIdx(t * 3), getIdx(t * 3 + 1), getIdx(t * 3 + 2)];
+    for (let k = 0; k < 3; k++) {
+      const u = verts[k];
+      const v = verts[(k + 1) % 3];
+      if (removedEdges.has(edgeKey(v, u))) {
+        // Reversed (v -> u) bounds the hole with outward winding matching the body
+        cutEdges.push([v, u]);
+        if (!nextMap.has(v)) nextMap.set(v, u);
+      }
+    }
+  }
+  if (cutEdges.length < 3) return 0;
+
+  // Walk boundary loops
+  const used = new Set();
+  const loops = [];
+  for (const [start] of cutEdges) {
+    if (used.has(start)) continue;
+    const loop = [];
+    let cur = start;
+    while (cur !== undefined && !used.has(cur) && loop.length < 256) {
+      used.add(cur);
+      loop.push(cur);
+      cur = nextMap.get(cur);
+    }
+    if (loop.length >= 3 && cur === start) loops.push(loop);
+  }
+  if (!loops.length) return 0;
+
+  // Append one centroid vertex per cut loop and fan-cap triangles
+  const buf = doc.getRoot().listBuffers()[0] || doc.createBuffer();
+  const oldVCount = posAttr.getCount();
+  const newVCount = oldVCount + loops.length;
+  for (const sem of prim.listSemantics()) {
+    const attr = prim.getAttribute(sem);
+    const arr = attr.getArray();
+    const es = attr.getElementSize();
+    const Ctor = arr.constructor;
+    const outArr = new Ctor(newVCount * es);
+    outArr.set(arr);
+    for (let li = 0; li < loops.length; li++) {
+      const loop = loops[li];
+      const dstOff = (oldVCount + li) * es;
+      for (let k = 0; k < es; k++) {
+        let sum = 0;
+        for (const vi of loop) sum += arr[vi * es + k];
+        outArr[dstOff + k] = sum / loop.length;
+      }
+      if (sem === "NORMAL" && es === 3) {
+        const nx = outArr[dstOff],
+          ny = outArr[dstOff + 1],
+          nz = outArr[dstOff + 2];
+        const l = Math.hypot(nx, ny, nz) || 1;
+        outArr[dstOff] = nx / l;
+        outArr[dstOff + 1] = ny / l;
+        outArr[dstOff + 2] = nz / l;
+      }
+    }
+    prim.setAttribute(
+      sem,
+      doc
+        .createAccessor()
+        .setType(attr.getType())
+        .setNormalized(attr.getNormalized())
+        .setArray(outArr)
+        .setBuffer(buf),
+    );
+  }
+
+  const oldIdxCount = idxAcc ? idxAcc.getCount() : oldVCount;
+  const extraTris = loops.reduce((n, l) => n + l.length, 0);
+  const IdxCtor = newVCount > 65535 ? Uint32Array : Uint16Array;
+  const newIdx = new IdxCtor(oldIdxCount + extraTris * 3);
+  for (let i = 0; i < oldIdxCount; i++) newIdx[i] = getIdx(i);
+  let ptr = oldIdxCount;
+  for (let li = 0; li < loops.length; li++) {
+    const loop = loops[li];
+    const centerIdx = oldVCount + li;
+    for (let k = 0; k < loop.length; k++) {
+      newIdx[ptr++] = loop[k];
+      newIdx[ptr++] = loop[(k + 1) % loop.length];
+      newIdx[ptr++] = centerIdx;
+    }
+  }
+  prim.setIndices(
+    doc.createAccessor().setType("SCALAR").setArray(newIdx).setBuffer(buf),
+  );
+  return extraTris;
+}
+
 async function splitCarriedProps(doc, analysis, opts = {}) {
-  const { H, cx, cz, yMin } = analysis;
+  const { H, cx, cz, yMin, torsoBackZ } = analysis;
   const { primaryMesh } = bakeSingleMeshNode(doc);
   const ps = primaryMesh.listPrimitives();
 
@@ -1786,47 +2047,112 @@ async function splitCarriedProps(doc, analysis, opts = {}) {
   if (totalPropTris < 4 || totalPropTris > totalTris * 0.55) {
     return {
       propTriangles: 0,
+      propParts: 0,
       bodyTriangles: totalTris,
       propsWritten: false,
     };
   }
 
   let propsWritten = false;
+  let propParts = 0;
   if (opts.propsDst) {
     const propDoc = cloneDocument(doc);
-    const propMesh = propDoc
+    const propScene = propDoc.getRoot().listScenes()[0];
+    const origNode = propDoc
       .getRoot()
       .listNodes()
-      .find((n) => n.getMesh())
-      .getMesh();
-    const propPrims = propMesh.listPrimitives();
+      .find((n) => n.getMesh());
+    const origMesh = origNode.getMesh();
+    const origPrims = [...origMesh.listPrimitives()];
+
+    // Split detached prop triangles into named connected-component nodes (BackProp / HandProp_Left / HandProp_Right)
+    const nameCounts = {};
+    const makePartName = (prim, triSubset) => {
+      const pa = prim.getAttribute("POSITION");
+      const ia = prim.getIndices();
+      let sx = 0,
+        sz = 0,
+        n = 0;
+      for (const t of triSubset) {
+        const vi = ia ? ia.getScalar(t * 3) : t * 3;
+        const [x, , z] = pa.getElement(vi, []);
+        sx += (x - cx) / H;
+        sz += (z - cz) / H;
+        n++;
+      }
+      const mx = sx / (n || 1);
+      const mz = sz / (n || 1);
+      const base =
+        mz < torsoBackZ - 0.04
+          ? "BackProp"
+          : mx >= 0
+            ? "HandProp_Left"
+            : "HandProp_Right";
+      nameCounts[base] = (nameCounts[base] || 0) + 1;
+      return nameCounts[base] > 1 ? base + "_" + nameCounts[base] : base;
+    };
+
     for (let k = 0; k < perPrim.length; k++) {
-      const pp = propPrims[k];
-      if (!perPrim[k].propTris.length) {
-        propMesh.removePrimitive(pp);
-        pp.dispose();
-      } else {
-        compactPrimitiveByTris(propDoc, pp, perPrim[k].propTris);
+      const pp = origPrims[k];
+      const propTris = perPrim[k].propTris;
+      if (!propTris.length) continue;
+      const comps = splitTriConnectedComponents(pp, propTris);
+      for (const comp of comps) {
+        const partName = makePartName(pp, comp);
+        const clonedPrim = pp.clone();
+        compactPrimitiveByTris(propDoc, clonedPrim, comp);
+        const partMesh = propDoc.createMesh(partName).addPrimitive(clonedPrim);
+        const partNode = propDoc.createNode(partName).setMesh(partMesh);
+        propScene.addChild(partNode);
+        propParts++;
+      }
+    }
+    if (propParts > 0) {
+      origNode.setMesh(null);
+      propScene.removeChild(origNode);
+      origNode.dispose();
+      origMesh.dispose();
+    } else {
+      for (let k = 0; k < perPrim.length; k++) {
+        const pp = origPrims[k];
+        if (!perPrim[k].propTris.length) {
+          origMesh.removePrimitive(pp);
+          pp.dispose();
+        } else {
+          compactPrimitiveByTris(propDoc, pp, perPrim[k].propTris);
+          propParts = 1;
+        }
       }
     }
     await propDoc.transform(prune());
-    propDoc.getRoot().listScenes()[0]?.setExtras({ detachedProps: true });
+    propScene?.setExtras({ detachedProps: true, propParts });
     await io.write(opts.propsDst, propDoc);
     propsWritten = true;
   }
 
-  for (const { prim, bodyTris } of perPrim) {
+  for (const { prim, bodyTris, propTris } of perPrim) {
     if (!bodyTris.length) {
       primaryMesh.removePrimitive(prim);
       prim.dispose();
     } else {
-      compactPrimitiveByTris(doc, prim, bodyTris);
+      const capped = capCutBoundaries(doc, prim, bodyTris, propTris);
+      const keepAll = capped
+        ? [
+            ...bodyTris,
+            ...Array.from(
+              { length: capped },
+              (_, i) => Math.floor(prim.getIndices().getCount() / 3) - capped + i,
+            ),
+          ]
+        : bodyTris;
+      compactPrimitiveByTris(doc, prim, keepAll);
     }
   }
   await doc.transform(prune());
 
   return {
     propTriangles: totalPropTris,
+    propParts,
     bodyTriangles: totalTris - totalPropTris,
     propsWritten,
   };

@@ -342,7 +342,7 @@ test("Karakter • elde eşya ile merkez koruması, asimetri sınırı, el kilid
   assert.equal(skelRoot.listSkins()[0].listJoints().length, 19);
   assert.deepEqual(
     skelRoot.listAnimations().map((a) => a.getName()),
-    ["Idle", "Walk", "Run", "Wave", "Attack"],
+    ["Idle", "Walk", "Run", "Jump", "Fall", "Crouch", "Wave", "Attack", "Hit", "Death"],
   );
   assert.ok(skelRoot.listMeshes().length >= 1);
   const proxyPrim = skelRoot.listMeshes()[0].listPrimitives()[0];
@@ -525,13 +525,28 @@ test("Karakter • eldeki kılıç ve sırttaki çanta ayrılır (temiz rig + ay
   assert.ok(minZ > -0.42, "Sırt çantası gövdeden çıkarılmış olmalı, minZ=" + minZ);
 
   const propDoc = await io.readBinary(new Uint8Array(await readFile(propsDst)));
-  const propPos = propDoc
-    .getRoot()
-    .listMeshes()[0]
-    .listPrimitives()[0]
-    .getAttribute("POSITION");
-  assert.ok(propPos.getCount() > 30, "Ayrılan -Props.glb köşe içermeli");
+  const propNodes = propDoc.getRoot().listNodes().filter((n) => n.getMesh());
+  assert.ok(propNodes.length >= 2, "Kılıç ve sırt çantası ayrı düğüm olarak ayrılmalı: " + propNodes.map((n) => n.getName()).join(","));
+  const propNames = propNodes.map((n) => n.getName());
+  assert.ok(propNames.some((n) => n.startsWith("BackProp")), "BackProp bulunmalı: " + propNames);
+  assert.ok(propNames.some((n) => n.startsWith("HandProp")), "HandProp bulunmalı: " + propNames);
   assert.equal(propDoc.getRoot().listScenes()[0].getExtras().detachedProps, true);
+});
+
+test("Karakter • eklem ince ayarı (jointAdjust) omuz/kalça/diz konumlarını uygular", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "oemk-adj-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const src = join(dir, "base.glb");
+  const d0 = join(dir, "r0.glb");
+  const d1 = join(dir, "r1.glb");
+  await createSyntheticHumanoidGlb(src);
+  await rig(src, d0);
+  await rig(src, d1, { jointAdjust: { shoulder: 10, hip: 8, knee: -8 } });
+  const j0 = (await io.readBinary(new Uint8Array(await readFile(d0)))).getRoot().listSkins()[0].listJoints();
+  const j1 = (await io.readBinary(new Uint8Array(await readFile(d1)))).getRoot().listSkins()[0].listJoints();
+  const hips0 = j0.find((n) => n.getName() === "Hips").getTranslation()[1];
+  const hips1 = j1.find((n) => n.getName() === "Hips").getTranslation()[1];
+  assert.ok(hips1 > hips0 + 0.01, "Kalça yüksekliği artmalı");
 });
 
 test("Karakter • orijinal modelde sadece eşya ayırma (detachProps)", async (t) => {

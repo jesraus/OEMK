@@ -81,12 +81,14 @@ export function transfer(src, root) {
     ? JSON.stringify("/assets/models/OEMK/" + basename(dest) + "/" + filename)
     : "new URL('./" + filename + "',import.meta.url).href";
   const module = join(jsDir, basename(dest) + ".mjs");
+  const hasBones = Boolean(meta.skins?.length);
   fs.writeFileSync(
     module,
     `import {AnimationMixer} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 export async function addOEMK(scene, url = ${url}) {
- const {scene:model,animations}=await new GLTFLoader().loadAsync(url);
+ const loader=new GLTFLoader();
+ const {scene:model,animations}=await loader.loadAsync(url);
  scene.add(model);
  const mixer=new AnimationMixer(model);
  let current;
@@ -97,8 +99,17 @@ export async function addOEMK(scene, url = ${url}) {
   if(current===next)return true;
   current?.fadeOut(fade);current=next;current.reset().fadeIn(fade).play();return true;
  }
+ async function attachProp(propUrl,boneName='RightHand',offset={}){
+  const {scene:prop}=await loader.loadAsync(propUrl);
+  const bone=model.getObjectByName(boneName)||model;
+  if(offset.position)prop.position.set(...offset.position);
+  if(offset.rotation)prop.rotation.set(...offset.rotation);
+  if(offset.scale!=null)typeof offset.scale==='number'?prop.scale.setScalar(offset.scale):prop.scale.set(...offset.scale);
+  bone.add(prop);
+  return prop;
+ }
  if(animations.length)play(animations[0].name,0);
- return {model, mixer, clips:animations.map(a=>a.name),play,update:seconds=>mixer.update(seconds)};
+ return {model,mixer,clips:animations.map(a=>a.name),play,attachProp,update:seconds=>mixer.update(seconds)};
 }
 `,
     { flag: "wx" },
@@ -113,7 +124,11 @@ export async function addOEMK(scene, url = ${url}) {
       (firstClip
         ? "const actor = await addOEMK(scene);\nactor.play(" +
           JSON.stringify(firstClip) +
-          ");\n// Her karede, saniye cinsinden\nactor.update(delta);"
+          ");" +
+          (hasBones
+            ? "\n// İsteğe bağlı: ayrılan -Props.glb eşyasını ele/sırta bağla\n// await actor.attachProp('./Esya-Props.glb', 'RightHand');"
+            : "") +
+          "\n// Her karede, saniye cinsinden\nactor.update(delta);"
         : "const { model } = await addOEMK(scene);\nmodel.position.set(0, 0, 0);"),
   };
 }

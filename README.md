@@ -78,7 +78,11 @@ Otomatik iskeletleyici gövde eksenini ham sınır kutusundan değil, gövde/bac
 
 Ayrıntılı kurulum için [KURULUM.md](KURULUM.md), esinlenilen tüm açık kaynak projeler ve lisanslar için [KAYNAKLAR.md](KAYNAKLAR.md) ile uygulama içindeki **ⓘ Açık Kaynak** penceresine bak.
 
-SkinTokens CPU üzerinde farklı gövdelere kemik ve ağırlık tahmin eder. Otomatik yürüyüş klibi eklemez ve bazı modellerde UV dokusunu kaybedebilir. İnsansı hareket seti **Idle**, **Walk**, **Run**, **Wave** ve **Attack** kliplerinden oluşur. Üretimden sonra özellikle omuzları, dizleri ve ayakların yere temasını kontrol et.
+SkinTokens CPU üzerinde farklı gövdelere kemik ve ağırlık tahmin eder. Otomatik yürüyüş klibi eklemez ve bazı modellerde UV dokusunu kaybedebilir. İnsansı hareket seti **Idle**, **Walk**, **Run**, **Jump**, **Fall**, **Crouch**, **Wave**, **Attack**, **Hit** ve **Death** (10 klip) animasyonlarından oluşur. Karakter seçildiğinde açılan **🎮 Deneme Sahnesi (WASD)** üzerinde sabit **Hasar Botu**, **Zıplama Engeli**, **Platform** ve **Çömelme Kapısı** ile karakteri canlı olarak test edebilirsin (ev, ekipman, aksesuar, logo ve yazılarda görünmez). Üretimden sonra özellikle omuzları, dizleri ve ayakların yere temasını kontrol et; gerekirse **Eklem ince ayarı** kaydırıcılarıyla düzelt.
+
+Three.js aktarımında üretilen modül `actor.attachProp('./Esya-Props.glb', 'RightHand')` soket desteğini de içerir. Bilgisayarındaki hazır `.glb` modelleri doğrudan sürükleyip yükleyebilir, birden fazla görseli toplu kuyruğa ekleyebilir ve üretimi istediğin an iptal edebilirsin.
+
+![OEMK canlı WASD karakter deneme sahnesi, Hasar Botu ve Zıplama Engeli](docs/arena.png)
 
 ## Blender
 

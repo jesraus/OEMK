@@ -71,10 +71,12 @@
           ><input
             type="file"
             id="upload"
-            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+            accept="image/png,image/jpeg,image/webp,image/svg+xml,.glb,model/gltf-binary"
+            multiple
             hidden
           /><img src="/assets/Ev.png" id="preview" /><span
-            ><strong id="label">Görsel seç</strong><em>PNG, JPG, WebP, SVG</em
+            ><strong id="label">Görsel / GLB seç</strong
+            ><em>PNG, JPG, WebP, SVG veya .GLB</em
             ><em id="example">Örnek ev seçili</em></span
           ></label
         >
@@ -96,6 +98,10 @@
             <option selected value="normal">Dengeli · Standart (256 / 12 adım)</option>
             <option value="high">Yüksek · Detaylı (384 / 16 adım)</option>
           </select></label
+        >
+        <label id="accelerateWrap" class="check-row"
+          ><input type="checkbox" id="accelerate" /> DirectML GPU hızlandırma
+          (TripoSR)</label
         >
         <div id="flatSettings" hidden>
           <label id="maskLabel"
@@ -124,8 +130,8 @@
           <label id="modeLabel"
             >Karakter çıktısı<select id="mode">
               <option value="both">Tümü · Orijinal + Rig + İskelet</option>
-              <option value="human">Uyarlanmış rig + 5 hareket</option>
-              <option value="skeleton">Sadece iskelet · 5 hareket</option>
+              <option value="human">Uyarlanmış rig + 10 hareket</option>
+              <option value="skeleton">Sadece iskelet · 10 hareket</option>
               <option value="original">Orijinal GLB (değiştirmeden)</option>
               <option value="skin">SkinTokens · Otomatik iskelet</option>
             </select></label
@@ -139,6 +145,21 @@
               <option value="detach">El/sırt eşyasını ayır (ayrı -Props.glb)</option>
             </select></label
           >
+          <details id="jointTune">
+            <summary>Eklem ince ayarı (isteğe bağlı)</summary>
+            <label
+              >Omuz genişliği <output id="adjShOut">0%</output
+              ><input type="range" id="adjSh" min="-15" max="15" value="0"
+            /></label>
+            <label
+              >Kalça yüksekliği <output id="adjHipOut">0%</output
+              ><input type="range" id="adjHip" min="-15" max="15" value="0"
+            /></label>
+            <label
+              >Diz yüksekliği <output id="adjKneeOut">0%</output
+              ><input type="range" id="adjKnee" min="-15" max="15" value="0"
+            /></label>
+          </details>
         </div>
         <p id="hint">Tek bir nesne seç. Arka plan sade olmalı.</p>
         <label id="budgetLabel"
@@ -150,7 +171,18 @@
           </select></label
         >
         <button class="primary" id="make">✦ &nbsp; Model üret</button>
-        <div id="progress" hidden></div>
+        <div id="progressWrap" hidden>
+          <div id="progress"></div>
+          <div class="progress-track"><div id="progressFill"></div></div>
+          <button id="cancelMake" class="danger-btn">✕ Üretimi iptal et</button>
+        </div>
+        <div id="queueBox" hidden>
+          <div class="queue-head">
+            <strong id="queueTitle">Kuyruk (0)</strong>
+            <button id="clearQueue" class="link">Temizle</button>
+          </div>
+          <ul id="queueList"></ul>
+        </div>
         <div id="warning" hidden role="status"></div>
       </aside>
       <section>
@@ -162,8 +194,20 @@
             </div>
             <button id="reset" title="Kamerayı sıfırla">⟳ &nbsp; Ortala</button>
           </div>
+          <div id="arenaHud" hidden>
+            <span class="arena-keys"
+              >WASD Yürü · Shift Koş · Space Zıpla · C Çömel · F Vur · T Hasar</span
+            >
+            <div class="arena-btns">
+              <button id="arenaHit">⚔ Vur</button>
+              <button id="arenaJump">⬆ Zıpla</button>
+              <button id="arenaDmg">💥 Hasar al</button>
+              <button id="arenaReset">↺ Sıfırla</button>
+            </div>
+          </div>
           <div class="tools">
-            <button id="bone" disabled>İskelet</button
+            <button id="arenaBtn" hidden>🎮 Deneme Sahnesi</button
+            ><button id="bone" disabled>İskelet</button
             ><button id="wire">Tel kafes</button
             ><button id="spin">Döndür</button
             ><button id="snap" title="Mevcut görünümü PNG olarak kaydet">
@@ -196,12 +240,29 @@
               id="total"
               >0.00</span
             >
+            <label class="speed-row" title="Animasyon hızı"
+              ><output id="speedOut">1.0x</output
+              ><input
+                type="range"
+                id="speed"
+                min="25"
+                max="200"
+                step="5"
+                value="100"
+            /></label>
           </div>
         </div>
       </section>
       <aside class="right">
         <h2>Model arşivi</h2>
         <select id="library" aria-label="Model arşivi"></select>
+        <div class="row archive-actions">
+          <button id="renameModel" title="Seçili modelin adını değiştir">
+            ✎ Ad değiştir</button
+          ><button id="deleteModel" title="Seçili modeli arşivden sil">
+            🗑 Sil
+          </button>
+        </div>
         <div id="variantTag" hidden></div>
         <div class="info">
           <div><span>Üçgen</span><strong id="faces">—</strong></div>
@@ -244,9 +305,10 @@
       </p>
       <div class="prop-bar">
         <button id="toolErase" class="on">Silgi (Çıkar)</button>
+        <button id="toolWand">🪄 Sihirli değnek</button>
         <button id="toolRestore">Geri getir</button>
         <label class="prop-size"
-          >Fırça <output id="brushOut">28</output>px
+          ><span id="brushLbl">Fırça</span> <output id="brushOut">28</output>
           <input type="range" id="brushSize" min="6" max="90" value="28"
         /></label>
         <button id="propAuto">Otomatik çıkıntı temizle</button>

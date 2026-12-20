@@ -2,6 +2,7 @@ import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { createArena } from "/arena.js";
 const $ = (s) => document.getElementById(s);
 async function api(name, data = {}) {
   const r = await fetch("/api/" + name, {
@@ -377,6 +378,13 @@ function chooseKind(k) {
   $("budget").value =
     { gear: 24000, accessory: 12000, building: 48000 }[k] || 24000;
   settings();
+  if (k === "character" && currentHasBones && !currentIsSkeletonOnly) {
+    $("arenaBtn").hidden = false;
+    setArenaMode(true);
+  } else if (k !== "character") {
+    $("arenaBtn").hidden = true;
+    setArenaMode(false);
+  }
 }
 $("kind").onchange = () => chooseKind($("kind").value);
 function settings() {
@@ -390,6 +398,7 @@ function settings() {
   $("budgetLabel").hidden =
     flat() || (isChar && ["original", "skeleton"].includes(m));
   $("qualityLabel").hidden = flat() || $("engine").value === "base";
+  $("accelerateWrap").hidden = flat() || $("engine").value !== "cpu";
   $("cleanPropsBtn").hidden = !isChar || $("engine").value === "base";
   $("charSettings").hidden = !isChar;
   $("propLockLabel").hidden =
@@ -423,6 +432,13 @@ function settings() {
   info();
 }
 $("engine").onchange = $("mode").onchange = $("propLock").onchange = settings;
+for (const [id, outId] of [
+  ["adjSh", "adjShOut"],
+  ["adjHip", "adjHipOut"],
+  ["adjKnee", "adjKneeOut"],
+]) {
+  $(id).oninput = () => ($(outId).textContent = $(id).value + "%");
+}
 
 function read(blob) {
   return new Promise((yes, no) => {
@@ -432,19 +448,54 @@ function read(blob) {
     r.readAsDataURL(blob);
   });
 }
-async function upload(f) {
-  if (!f) return;
+const batchQueue = [];
+function renderQueue() {
+  $("queueBox").hidden = !batchQueue.length;
+  $("queueTitle").textContent = "Kuyruk (" + batchQueue.length + ")";
+  $("queueList").replaceChildren(
+    ...batchQueue.map((item) => {
+      const li = document.createElement("li");
+      li.textContent = item.name;
+      return li;
+    }),
+  );
+}
+$("clearQueue").onclick = () => {
+  batchQueue.length = 0;
+  renderQueue();
+};
 
+async function importGlbFile(f) {
+  if (f.size > 60 * 1024 ** 2)
+    return dialog("GLB yükle", "En fazla 60 MB boyutunda GLB yüklenebilir.");
+  const r = await fetch("/api/import", {
+    method: "POST",
+    headers: {
+      "X-OEMK": document.querySelector("meta[name=token]").content,
+      "X-OEMK-Name": encodeURIComponent(f.name),
+      "Content-Type": "application/octet-stream",
+    },
+    body: await f.arrayBuffer(),
+  });
+  const res = await r.json();
+  if (!r.ok) throw Error(res.error || "GLB yüklenemedi.");
+  sync(await api("state"));
+  await load(res.file);
+  $("engine").value = "base";
+  $("name").value = res.file.replace(/\.glb$/i, "");
+  $("example").textContent = "GLB · " + res.file.slice(0, 20);
+  settings();
+  toast("GLB arşive eklendi · Şimdi işleyebilirsin");
+}
+
+async function prepareImageFile(f) {
   if (
     !["image/jpeg", "image/png", "image/svg+xml", "image/webp"].includes(
       f.type,
     ) ||
     f.size > 16 * 1024 ** 2
   )
-    return dialog(
-      "Görsel seç",
-      "En fazla 16 MB boyutunda PNG, JPG, WebP veya SVG seç.",
-    );
+    throw Error("En fazla 16 MB boyutunda PNG, JPG, WebP, SVG veya GLB seç.");
   let src = await read(f);
   const test = new Image();
   test.src = src;
@@ -463,22 +514,48 @@ async function upload(f) {
     src = c.toDataURL();
     if (f.type === "image/svg+xml" && !flat()) $("kind").value = "logo";
   }
+  return { src, name: f.name.replace(/\.[^.]+$/, "").slice(0, 36), orig: f.name };
+}
+
+async function upload(fileOrList) {
+  const list = fileOrList?.length ? [...fileOrList] : fileOrList ? [fileOrList] : [];
+  if (!list.length) return;
+  const first = list[0];
+  if (/\.glb$/i.test(first.name) || first.type === "model/gltf-binary") {
+    return importGlbFile(first);
+  }
+  const prep = await prepareImageFile(first);
   typed = false;
   cleanedImage = false;
-  custom = { src, name: f.name.replace(/\.[^.]+$/, "").slice(0, 36) };
-
-  $("preview").src = src;
-  $("label").textContent = "Görseli değiştir";
-  $("example").textContent = f.name.slice(0, 22);
-  $("name").value = f.name.replace(/\.[^.]+$/, "").slice(0, 36);
+  custom = { src: prep.src, name: prep.name };
+  $("preview").src = prep.src;
+  $("label").textContent = "Görsel / GLB değiştir";
+  $("example").textContent = prep.orig.slice(0, 22);
+  $("name").value = prep.name;
   if ($("engine").value === "base") $("engine").value = "cpu";
   settings();
+
+  // Queue any additional selected images for batch generation
+  if (list.length > 1) {
+    for (let i = 1; i < list.length; i++) {
+      const f = list[i];
+      if (/\.glb$/i.test(f.name)) {
+        await importGlbFile(f);
+        continue;
+      }
+      const p = await prepareImageFile(f);
+      batchQueue.push({ src: p.src, name: p.name });
+    }
+    renderQueue();
+    if (batchQueue.length)
+      toast(batchQueue.length + " ek görsel toplu kuyruğa eklendi");
+  }
 }
-$("upload").onchange = (e) => upload(e.target.files[0]);
+$("upload").onchange = (e) => upload(e.target.files);
 $("drop").ondragover = (e) => e.preventDefault();
 $("drop").ondrop = (e) => {
   e.preventDefault();
-  upload(e.dataTransfer.files[0]);
+  upload(e.dataTransfer.files);
 };
 
 // 2D Interactive Prop / Accessory Cleaner (hand & back items before 3D generation)
@@ -528,11 +605,66 @@ function propCanvasCoords(e) {
   ];
 }
 
+function magicWandErase(cx, cy) {
+  const w = propCanvas.width,
+    h = propCanvas.height;
+  const sx = Math.max(0, Math.min(w - 1, Math.round(cx)));
+  const sy = Math.max(0, Math.min(h - 1, Math.round(cy)));
+  const imgData = propCtx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const sOff = (sy * w + sx) * 4;
+  if (d[sOff + 3] < 20) return;
+  const tr = d[sOff],
+    tg = d[sOff + 1],
+    tb = d[sOff + 2];
+  const tol = Math.max(18, Math.round((Number($("brushSize").value) || 28) * 2.4));
+  const vis = new Uint8Array(w * h);
+  const q = [sy * w + sx];
+  vis[sy * w + sx] = 1;
+  let head = 0,
+    erased = 0;
+  while (head < q.length) {
+    const idx = q[head++];
+    const p = idx * 4;
+    if (d[p + 3] < 20) continue;
+    const dist =
+      Math.abs(d[p] - tr) + Math.abs(d[p + 1] - tg) + Math.abs(d[p + 2] - tb);
+    if (dist > tol) continue;
+    d[p + 3] = 0;
+    erased++;
+    const x = idx % w,
+      y = (idx - x) / w;
+    if (x > 0 && !vis[idx - 1]) {
+      vis[idx - 1] = 1;
+      q.push(idx - 1);
+    }
+    if (x + 1 < w && !vis[idx + 1]) {
+      vis[idx + 1] = 1;
+      q.push(idx + 1);
+    }
+    if (y > 0 && !vis[idx - w]) {
+      vis[idx - w] = 1;
+      q.push(idx - w);
+    }
+    if (y + 1 < h && !vis[idx + w]) {
+      vis[idx + w] = 1;
+      q.push(idx + w);
+    }
+  }
+  propCtx.putImageData(imgData, 0, 0);
+  if (erased) toast("Renk bölgesi silindi (" + erased + " px)");
+}
+
 propCanvas.addEventListener("pointerdown", (e) => {
   propCanvas.setPointerCapture(e.pointerId);
   pushPropUndo();
+  const pt = propCanvasCoords(e);
+  if (propTool === "wand") {
+    magicWandErase(pt[0], pt[1]);
+    return;
+  }
   propDrawing = true;
-  propLast = propCanvasCoords(e);
+  propLast = pt;
   paintPropStroke(propLast[0], propLast[1], propLast[0], propLast[1]);
 });
 propCanvas.addEventListener("pointermove", (e) => {
@@ -546,18 +678,18 @@ propCanvas.addEventListener("pointerup", () => {
   propLast = null;
 });
 
+function setPropTool(t) {
+  propTool = t;
+  $("toolErase").classList.toggle("on", t === "erase");
+  $("toolWand").classList.toggle("on", t === "wand");
+  $("toolRestore").classList.toggle("on", t === "restore");
+  $("brushLbl").textContent = t === "wand" ? "Tolerans" : "Fırça";
+}
 $("brushSize").oninput = () =>
   ($("brushOut").textContent = $("brushSize").value);
-$("toolErase").onclick = () => {
-  propTool = "erase";
-  $("toolErase").classList.add("on");
-  $("toolRestore").classList.remove("on");
-};
-$("toolRestore").onclick = () => {
-  propTool = "restore";
-  $("toolRestore").classList.add("on");
-  $("toolErase").classList.remove("on");
-};
+$("toolErase").onclick = () => setPropTool("erase");
+$("toolWand").onclick = () => setPropTool("wand");
+$("toolRestore").onclick = () => setPropTool("restore");
 $("propUndo").onclick = () => {
   const prev = propUndoStack.pop();
   if (prev) propCtx.putImageData(prev, 0, 0);
@@ -750,6 +882,7 @@ let shade = new T.Mesh(
 shade.rotation.x = -Math.PI / 2;
 shade.position.y = 0.003;
 world.add(shade);
+const arena = createArena(world, cam, controls);
 let current,
   mixer,
   action,
@@ -760,15 +893,46 @@ let current,
   selected = "",
   currentHasBones = false,
   currentIsSkeletonOnly = false,
+  currentBasePos = new T.Vector3(),
   bonesOnlyPreview = false;
 const variantGroups = {};
 const tr = {
   Idle: "Bekle",
   Walk: "Yürü",
   Run: "Koş",
+  Jump: "Zıpla",
+  Fall: "Düş",
+  Crouch: "Çömel",
   Wave: "Selamla",
   Attack: "Saldır",
+  Hit: "Hasar",
+  Death: "Ölüm",
 };
+function playByName(name) {
+  const idx = clips.findIndex((c) => c.name === name);
+  if (idx < 0) return false;
+  play(idx);
+  return true;
+}
+function setArenaMode(on) {
+  const canUse =
+    Boolean(current) &&
+    currentHasBones &&
+    !currentIsSkeletonOnly &&
+    !selected.endsWith("-Props.glb");
+  const next = Boolean(on && canUse);
+  arena.setEnabled(next, current, currentBasePos, playByName);
+  shade.visible = !next;
+  grid.visible = !next;
+  $("arenaBtn").classList.toggle("on", next);
+  $("arenaHud").hidden = !next;
+  if (!next) reset();
+}
+$("arenaBtn").onclick = () => setArenaMode(!arena.isEnabled());
+$("arenaHit").onclick = () => arena.triggerAttack();
+$("arenaJump").onclick = () => arena.triggerJump();
+$("arenaDmg").onclick = () => arena.triggerTakeHit();
+$("arenaReset").onclick = () => arena.resetActor();
 
 function applyTheme(dark) {
   document.documentElement.classList.toggle("dark", dark);
@@ -1018,9 +1182,16 @@ $("seek").oninput = () => {
 };
 const timer = new T.Timer();
 timer.connect(document);
+$("speed").oninput = () => {
+  const spd = (+$("speed").value || 100) / 100;
+  $("speedOut").textContent = spd.toFixed(2).replace(/0$/, "") + "x";
+  if (mixer) mixer.timeScale = spd;
+};
 renderer.setAnimationLoop((t) => {
   timer.update(t);
-  if (action && playing) mixer.update(Math.min(timer.getDelta(), 0.07));
+  const dt = Math.min(timer.getDelta(), 0.07);
+  if (arena.isEnabled()) arena.update(dt);
+  if (action && playing) mixer.update(dt);
   if (action) {
     $("seek").value = (action.time / action.getClip().duration) * 1000;
     $("elapsed").textContent = action.time.toFixed(2);
@@ -1082,6 +1253,7 @@ async function load(name) {
   }
   selected = name;
   bonesOnlyPreview = false;
+  if (arena.isEnabled()) setArenaMode(false);
   current = new T.Group();
   current.add(res.scene);
   current.updateMatrixWorld(true);
@@ -1109,6 +1281,7 @@ async function load(name) {
     -(bounds.isEmpty() ? 0 : bounds.min.y) * scale,
     -mid.z * scale,
   );
+  currentBasePos.copy(current.position);
   world.add(current);
   current.updateMatrixWorld(true);
   let faces = 0,
@@ -1142,6 +1315,7 @@ async function load(name) {
 
   reset();
   mixer = new T.AnimationMixer(current);
+  mixer.timeScale = (+$("speed").value || 100) / 100;
   action = null;
   clips = res.animations.filter((a) => a.duration > 0.05);
   $("clips").replaceChildren();
@@ -1198,9 +1372,39 @@ async function load(name) {
   $("download").href = url;
   $("download").download = name;
   $("export").disabled = false;
+  const isProtected = Boolean(state.protected?.includes(name));
+  $("renameModel").disabled = $("deleteModel").disabled = isProtected;
+  const canArena =
+    bones.size > 0 && !currentIsSkeletonOnly && !name.endsWith("-Props.glb");
+  $("arenaBtn").hidden = !canArena;
+  if (canArena && $("kind").value === "character") {
+    setArenaMode(true);
+  } else {
+    setArenaMode(false);
+  }
   updateVariantUI(name);
 }
 $("library").onchange = () => load($("library").value);
+$("renameModel").onclick = async () => {
+  if (!selected || state.protected?.includes(selected)) return;
+  const next = prompt(
+    "Yeni model adı (uzantısız):",
+    selected.replace(/\.glb$/i, ""),
+  );
+  if (!next) return;
+  const r = await api("rename", { file: selected, newName: next });
+  sync(await api("state"));
+  await load(r.file);
+  toast("Model adı değiştirildi");
+};
+$("deleteModel").onclick = async () => {
+  if (!selected || state.protected?.includes(selected)) return;
+  if (!confirm(selected + " arşivden kalıcı olarak silinsin mi?")) return;
+  const r = await api("delete", { file: selected });
+  sync(await api("state"));
+  if (r.files?.length) await load(r.files[0]);
+  toast("Model silindi");
+};
 function target() {
   const p = state.projects.find((v) => v.root === $("projects").value);
   $("dir").textContent = p
@@ -1271,14 +1475,21 @@ $("blend").onclick = async () => {
     b.textContent = "↓  Blender dosyası (.blend)";
   }
 };
+$("cancelMake").onclick = async () => {
+  $("cancelMake").disabled = true;
+  await api("cancel");
+  toast("İptal isteği gönderildi");
+};
 async function follow() {
   $("make").disabled = true;
-  $("progress").hidden = false;
+  $("progressWrap").hidden = false;
+  $("cancelMake").disabled = false;
   try {
     for (;;) {
       const s = await api("state"),
         j = s.job;
       if (!j.busy) {
+        $("progressFill").style.width = j.error || j.cancelled ? "0%" : "100%";
         if (j.error) throw Error(j.error);
         if (j.variants) {
           for (const f of Object.values(j.variants)) {
@@ -1286,6 +1497,10 @@ async function follow() {
           }
         }
         sync(s);
+        if (j.cancelled) {
+          toast("Üretim iptal edildi");
+          return;
+        }
         if (j.file) {
           await load(j.file);
           if (j.warning) {
@@ -1299,20 +1514,27 @@ async function follow() {
         }
         return;
       }
-      $("progress").textContent =
-        j.stage + " · " + Math.floor((Date.now() - j.start) / 1000) + " sn";
-      await wait(1200);
+      const sec = Math.floor((Date.now() - j.start) / 1000);
+      const pct = Math.max(4, Math.min(99, Number(j.percent) || 10));
+      const eta =
+        pct > 15 && sec >= 3
+          ? " · ~" + Math.max(1, Math.round((sec * (100 - pct)) / pct)) + " sn kaldı"
+          : "";
+      $("progress").textContent = j.stage + " · %" + pct + " · " + sec + " sn" + eta;
+      $("progressFill").style.width = pct + "%";
+      await wait(900);
     }
   } finally {
     $("make").disabled = false;
-    $("progress").hidden = true;
+    $("progressWrap").hidden = true;
+    $("cancelMake").disabled = false;
   }
 }
-$("make").onclick = async () => {
+async function runSingleJob(overrideImg = null, overrideName = null) {
   $("warning").hidden = true;
   const engine = flat() ? "outline" : $("engine").value;
-  let image;
-  if (engine !== "base") {
+  let image = overrideImg;
+  if (!image && engine !== "base") {
     image = $("preview").src;
     if (!image.startsWith("data:"))
       image = await read(await (await fetch(image)).blob());
@@ -1321,7 +1543,8 @@ $("make").onclick = async () => {
     engine,
     source: selected,
     image,
-    cleaned: cleanedImage,
+    cleaned: overrideImg ? false : cleanedImage,
+    accelerate: Boolean($("accelerate").checked),
     kind: $("kind").value,
     depth: +$("depth").value,
     edge: $("edge").value,
@@ -1329,12 +1552,28 @@ $("make").onclick = async () => {
     mode: $("kind").value === "character" ? $("mode").value : "static",
     propMode: $("kind").value === "character" ? $("propLock").value : "none",
     propLock: $("kind").value === "character" ? $("propLock").value : "none",
+    jointAdjust:
+      $("kind").value === "character"
+        ? {
+            shoulder: +$("adjSh").value || 0,
+            hip: +$("adjHip").value || 0,
+            knee: +$("adjKnee").value || 0,
+          }
+        : null,
     budget: $("budget").value,
-    name: $("name").value,
+    name: overrideName || $("name").value,
     preset: $("quality").value,
     high: $("quality").value === "high",
   });
   await follow();
+}
+$("make").onclick = async () => {
+  await runSingleJob();
+  while (batchQueue.length) {
+    const next = batchQueue.shift();
+    renderQueue();
+    await runSingleJob(next.src, next.name);
+  }
 };
 $("quit").onclick = async () => {
   await api("quit");

@@ -1,5 +1,16 @@
 # Sürüm notları
 
+## v1.3.0 · 21 Aralık 2026
+
+- **Canlı WASD Karakter Deneme Sahnesi (`Studio/web/arena.js`)**: Karakter seçildiğinde veya üretildiğinde otomatik açılan, her zaman tutarlı **Hasar Botu** (can barı, vurma tepkisi, geri sekme, hasar sayısı ve otomatik yenilenme), **Zıplama Engeli**, **2 kademeli Zıplama Platformu** ve **Çömelme Kapısı** eklendi. Ev, aksesuar, ekipman, logo ve yazılarda otomatik kapanır ve görünmez.
+- **10 Oyun Animasyonu + Hız + Eklem İnce Ayarı**: `Idle`, `Walk`, `Run`, `Jump`, `Fall`, `Crouch`, `Wave`, `Attack`, `Hit`, `Death` klipleri, oynatma hızı kaydırıcısı (`0.25x–2.0x`) ve Omuz/Kalça/Diz ince ayar kaydırıcıları eklendi.
+- **3D Eşya Kesiminde Delik Kapatma ve Ayrı Düğümler**: El ve sırt eşyaları ayrıldığında kesilen gövde yüzeyi üçgen fanıyla kapatılır; ayrılan eşyalar `-Props.glb` içinde `HandProp_Right` / `HandProp_Left` / `BackProp` adlarıyla ayrı düğümler olarak saklanır.
+- **Three.js Soketle Eşya Takma (`attachProp`)**: Aktarılan karakter modülü artık `actor.attachProp('./Esya-Props.glb', 'RightHand')` yardımcı fonksiyonunu içerir.
+- **Dışarıdan `.glb` Yükleme, Sihirli Değnek, İptal, Arşiv Yönetimi ve Toplu Kuyruk**:
+  - Hazır `.glb` dosyaları doğrudan sürüklenip arşive yüklenebilir; birden fazla görsel seçilince toplu kuyrukla arka arkaya üretilir.
+  - 2D eşya temizleyicide renk seçici **🪄 Sihirli değnek** eklendi.
+  - Gerçek zamanlı ilerleme çubuğu (`%` ve tahmini kalan süre), **✕ Üretimi iptal et**, arşivden **Ad değiştir / Sil**, **DirectML GPU hızlandırma** kutucuğu ve otomatik **Blender sürüm algılama** eklendi.
+
 ## v1.2.0 · 21 Aralık 2026
 
 - **2D ve 3D el/sırt eşyası çıkarma ve ayırma**:
