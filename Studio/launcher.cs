@@ -9,7 +9,7 @@ using System.Reflection;
 using System.Drawing;
 [assembly: AssemblyTitle("OEMK")]
 [assembly: AssemblyProduct("OEMK")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 class App {
  const string url="http://127.0.0.1:47639/";
  static bool Up(){
@@ -25,17 +25,21 @@ class App {
    string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Studio");
    Form splash=null;var started=DateTime.UtcNow;
    if(args.Length==0){
-    splash=new Form{FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.CenterScreen,Size=new Size(580,320),TopMost=true,BackColor=Color.FromArgb(226,254,246)};
-    splash.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-    splash.Controls.Add(new PictureBox{Image=Image.FromFile(Path.Combine(root,"web","OEMK.png")),SizeMode=PictureBoxSizeMode.Zoom,Bounds=new Rectangle(241,32,98,98)});
-    splash.Controls.Add(new Label{Text="OEMK’ye hoş geldin.",Font=new Font("Segoe UI",22,FontStyle.Bold),ForeColor=Color.FromArgb(11,67,74),TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,135,580,58)});
-    splash.Controls.Add(new Label{Text="Bugün neyi 3D’ye dönüştürelim?",Font=new Font("Segoe UI",13),ForeColor=Color.FromArgb(17,91,94),TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,190,580,40)});
-    splash.Controls.Add(new Label{Text="Donanım taranıyor  ·  3D atölyen hazırlanıyor",Font=new Font("Segoe UI",10),ForeColor=Color.FromArgb(53,106,122),TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,251,580,34)});
     string theme=Path.Combine(root,"theme.txt");
-    if(File.Exists(theme)&&File.ReadAllText(theme)=="dark"){
-      splash.BackColor=Color.FromArgb(8,12,15);
-      foreach(Control el in splash.Controls)el.ForeColor=Color.FromArgb(179,246,222);
-    }
+    bool dark=File.Exists(theme)&&File.ReadAllText(theme).Trim()=="dark";
+    Color bg=dark?Color.FromArgb(8,13,17):Color.FromArgb(228,252,246);
+    Color fg=dark?Color.FromArgb(120,242,212):Color.FromArgb(7,68,74);
+    Color sub=dark?Color.FromArgb(215,244,238):Color.FromArgb(16,94,98);
+    Color muted=dark?Color.FromArgb(136,174,184):Color.FromArgb(62,112,126);
+    Color border=dark?Color.FromArgb(34,76,78):Color.FromArgb(148,218,205);
+    splash=new Form{FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.CenterScreen,Size=new Size(600,340),TopMost=true,BackColor=bg};
+    splash.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+    splash.Paint+=(s,e)=>{using(var pen=new Pen(border,2))e.Graphics.DrawRectangle(pen,1,1,splash.Width-3,splash.Height-3);};
+    splash.Controls.Add(new PictureBox{Image=Image.FromFile(Path.Combine(root,"web","OEMK.png")),SizeMode=PictureBoxSizeMode.Zoom,Bounds=new Rectangle(251,26,98,98),BackColor=Color.Transparent});
+    splash.Controls.Add(new Label{Text="OEMK",Font=new Font("Segoe UI",38,FontStyle.Bold),ForeColor=fg,TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,126,600,72),BackColor=Color.Transparent});
+    splash.Controls.Add(new Label{Text="Yerel 3D Atölye  ·  Tamamen Açık Kaynak",Font=new Font("Segoe UI",12,FontStyle.Bold),ForeColor=sub,TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,202,600,32),BackColor=Color.Transparent});
+    splash.Controls.Add(new Label{Text="Bugün neyi 3D’ye dönüştürelim?",Font=new Font("Segoe UI",11),ForeColor=sub,TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,236,600,28),BackColor=Color.Transparent});
+    splash.Controls.Add(new Label{Text="Donanım taranıyor  ·  Motorlar hazırlanıyor",Font=new Font("Segoe UI",9.5f),ForeColor=muted,TextAlign=ContentAlignment.MiddleCenter,Bounds=new Rectangle(0,282,600,26),BackColor=Color.Transparent});
     splash.Show();Application.DoEvents();
    }
    if(!File.Exists(Path.Combine(root,"server.mjs")))throw new Exception("OEMK.exe ile Studio klasörünü aynı dizinde tut.");
@@ -48,7 +52,7 @@ class App {
     if(!Up())throw new Exception("Yerel sunucu açılamadı. Kurulumu ve 47639 bağlantı noktasını kontrol et.");
    }
    if(args.Length>0&&args[0]=="--test")return;
-   while((DateTime.UtcNow-started).TotalSeconds<2.35){Application.DoEvents();Thread.Sleep(45);}
+   while((DateTime.UtcNow-started).TotalSeconds<2.2){Application.DoEvents();Thread.Sleep(45);}
    if(splash!=null)splash.Close();
    string edge=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),@"Microsoft\Edge\Application\msedge.exe");
    if(File.Exists(edge))Process.Start(edge,"--app="+url+" --window-size=1440,930");else Process.Start(url);

@@ -26,6 +26,8 @@
       <img src="/OEMK.png" width="43" height="43" /><strong>OEMK</strong
       ><span class="bar"></span><span>3D Atölye</span><span class="push"></span
       ><small id="status">Motorlar kontrol ediliyor</small
+      ><button id="about" title="Açık kaynak, kurulum ve esinlenilen kaynaklar">
+        ⓘ Açık Kaynak</button
       ><button id="theme">☾ Karanlık mod</button
       ><button id="help">? &nbsp; Kılavuz</button
       ><button id="quit" title="Yerel sunucuyu kapat">Çıkış</button>
@@ -77,6 +79,9 @@
           ></label
         >
         <div id="rating">Ölçülüyor…</div>
+        <button id="cleanPropsBtn" class="link" hidden>
+          ✂ Görselden el/sırt eşyası çıkar (2D)
+        </button>
         <label>Model adı<input id="name" value="Ev" maxlength="36" /></label>
         <label id="engineLabel"
           >Üretim motoru<select id="engine">
@@ -86,9 +91,10 @@
           </select></label
         >
         <label id="qualityLabel"
-          >Çözünürlük<select id="quality">
-            <option value="normal">Standart · 256</option>
-            <option value="high">Yüksek · 384</option>
+          >Hız / Kalite<select id="quality">
+            <option value="fast">Hızlı · Taslak (192 / 8 adım)</option>
+            <option selected value="normal">Dengeli · Standart (256 / 12 adım)</option>
+            <option value="high">Yüksek · Detaylı (384 / 16 adım)</option>
           </select></label
         >
         <div id="flatSettings" hidden>
@@ -125,10 +131,12 @@
             </select></label
           >
           <label id="propLockLabel"
-            >El eşyası kilidi<select id="propLock">
-              <option value="none">Yok (serbest eller)</option>
+            >Eşya işleme (El / Sırt)<select id="propLock">
+              <option value="none">Koru (serbest eller)</option>
               <option value="left">Sol ele kilitle</option>
               <option value="right">Sağ ele kilitle</option>
+              <option value="remove">El/sırt eşyasını çıkar (temiz karakter)</option>
+              <option value="detach">El/sırt eşyasını ayır (ayrı -Props.glb)</option>
             </select></label
           >
         </div>
@@ -168,7 +176,8 @@
           <div id="variants" class="variants" hidden>
             <button data-variant="original">Orijinal</button
             ><button data-variant="rigged">Uyarlanmış</button
-            ><button data-variant="skeleton">İskelet</button>
+            ><button data-variant="skeleton">İskelet</button
+            ><button data-variant="props" hidden>Eşyalar</button>
           </div>
           <div id="views">
             <button data-side="front">Ön</button
@@ -224,6 +233,35 @@
       <div id="analysis"></div>
       <pre id="code"></pre>
       <button id="copy" class="primary">Kodu kopyala</button>
+    </dialog>
+    <dialog id="propDialog" class="wide">
+      <button id="propClose">✕</button>
+      <h2>Görselden el/sırt eşyası çıkar (2D)</h2>
+      <p>
+        Karakterin elindeki silah, asa veya sırtındaki çanta/pelerin gibi
+        parçaları 3D üretimden önce silgiyle temizleyebilir ya da otomatik
+        çıkıntı temizlemeyi deneyebilirsin.
+      </p>
+      <div class="prop-bar">
+        <button id="toolErase" class="on">Silgi (Çıkar)</button>
+        <button id="toolRestore">Geri getir</button>
+        <label class="prop-size"
+          >Fırça <output id="brushOut">28</output>px
+          <input type="range" id="brushSize" min="6" max="90" value="28"
+        /></label>
+        <button id="propAuto">Otomatik çıkıntı temizle</button>
+        <button id="propUndo">Geri al</button>
+        <button id="propReset">Sıfırla</button>
+      </div>
+      <div class="prop-canvas-wrap">
+        <canvas id="propCanvas" width="512" height="512"></canvas>
+      </div>
+      <div class="row prop-actions">
+        <button id="propCancel">Vazgeç</button>
+        <button id="propApply" class="primary">
+          ✓ Temizlenmiş görseli uygula
+        </button>
+      </div>
     </dialog>
     <div id="toast" hidden></div>
     <script type="module" src="/app.js"></script>

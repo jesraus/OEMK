@@ -1,12 +1,12 @@
 <p align="center"><img src="Studio/web/OEMK.png" width="104" alt="OEMK"></p>
 
-# OEMK · Yerel 3B atölye
+# OEMK · Tamamen Açık Kaynak Yerel 3B Atölye
 
-Tek bir görselden oyun nesnesi üret, karakteri hareket ettir veya logonu hacimli bir modele dönüştür. Modeli aynı pencerede incele ve Blender ya da Three.js projen için dışa aktar.
+Tek bir görselden oyun nesnesi üret, karakterin elindeki veya sırtındaki eşyaları çıkarıp ayır, iskelet ve animasyon ekle veya logonu hacimli bir modele dönüştür. **Tamamen açık kaynaklıdır ([MIT Lisansı](LICENSE))** ve yerel bilgisayarında çevrimdışı çalışır.
 
-**[Windows paketini indir](https://github.com/jesraus/OEMK/releases/latest) · [Kurulum](#kurulum) · [Karakter ve animasyon](#karakter-ve-animasyon) · [Three.js](#threejs) · [Sorun giderme](#sorun-giderme) · [Sürüm notları](CHANGELOG.md)**
+**[Windows paketini indir](https://github.com/jesraus/OEMK/releases/latest) · [Kurulum Kılavuzu](KURULUM.md) · [Esinlenilen Kaynaklar](KAYNAKLAR.md) · [Lisans (MIT)](LICENSE) · [Sürüm notları](CHANGELOG.md)**
 
-Local image-to-3D toolkit for Windows. Generate assets on CPU or NVIDIA GPU, extrude logos and text, extract or adapt character skeletons with pose compensation, preview animations, and export GLB files for Three.js or Blender. The interface is in Turkish. Download the latest Windows ZIP, extract it, then run `pwsh -File ./Kur.ps1 -SkipGPU -SkipSkin` to install the CPU edition.
+100% open-source (MIT) local image-to-3D studio for Windows. Generate assets with optimized TripoSR (CPU) or TRELLIS.2 (NVIDIA GPU), clean or detach handheld/back character props in 2D & 3D (`-Props.glb`), extrude logos and text, extract or adapt character skeletons with pose compensation, preview animations, and export GLB files for Three.js or Blender. The interface is in Turkish. Download the latest Windows ZIP, extract it, then run `pwsh -File ./Kur.ps1 -SkipGPU -SkipSkin` to install the CPU edition.
 
 ![OEMK karanlık temada gerçek TRELLIS.2 ev modeli](docs/ev.png)
 
@@ -62,7 +62,21 @@ Karakter ve canlı kategorisinde hem görselden üretimde hem de **Açık modeli
 | **Orijinal GLB (değiştirmeden)** | Sadeleştirme (`optimize`) ve rig uygulamadan modeli olduğu gibi kaydeder. |
 | **SkinTokens · Otomatik iskelet** | CPU üzerinde farklı gövdelere kemik ve ağırlık tahmin eder (deneysel). |
 
-**Poz telafisi ve el eşyası kilidi** — Otomatik iskeletleyici gövde eksenini ham sınır kutusundan değil, gövde/bacak dilimlerinin yoğun medyanından hesaplar. Böylece elde tutulan uzun bir kılıç veya asa gövde merkezini kaydırmaz ve tek kolun boyunu şişirmez. Kol ve bacakların başlangıç poz açıları kuaterniyon telafisiyle standart koşu/yürüyüş eksenine oturtulur. Karakter elinde bir eşya tutuyorsa **El eşyası kilidi** (Sol / Sağ) o nesneyi ilgili el kemiğine sabitler. Yan yatmış veya aşırı eğik bir pozda bozuk koşu üretmemek için işlem atlanır, Türkçe uyarı gösterilir ve orijinal model korunur.
+**Poz telafisi, 2D/3D eşya çıkarma ve ayırma** — Karakterin elinde kılıç/asa veya sırtında çanta/pelerin varsa:
+- **2D (Üretimden önce)**: **Görselden el/sırt eşyası çıkar (2D)** penceresinde fırça silgisi veya tek tıkla **Otomatik çıkıntı temizle** ile eşyaları 3D üretim başlamadan silebilirsin; temizlenen şeffaf görsel doğrudan `--keep-background` / alfa korumalı işlenir.
+- **3D (Model üzerinde)**: **Eşya işleme (El / Sırt)** menüsünden eşyaları `Sol/Sağ ele kilitle`, `El/sırt eşyasını çıkar (temiz karakter)` veya `El/sırt eşyasını ayır (ayrı -Props.glb)` seçebilirsin. Ayrılan eşyalar önizleme çubuğundaki **Eşyalar** sekmesinden ayrı incelenip dışa aktarılır.
+
+Otomatik iskeletleyici gövde eksenini ham sınır kutusundan değil, gövde/bacak dilimlerinin yoğun medyanından hesaplar; kol ve bacak açıları kuaterniyonla telafi edilir. Yan yatmış veya aşırı eğik bir pozda bozuk koşu üretmemek için işlem atlanır, Türkçe uyarı gösterilir ve orijinal model korunur.
+
+## Hız ve Kalite İyileştirmeleri
+
+- **Görsel ön-işleme (`Studio/preprocess.mjs`)**: Şeffaf görsellerde boş kenarları kırpıp özneyi kare çerçevede ortalar; aşırı büyük fotoğrafları hızlı ölçekler.
+- **TripoSR / Modelado profilleri**: **Hızlı** (`192`, ~2,5× daha hızlı taslak), **Dengeli** (`256`) ve **Yüksek** (`384 --step 1`); şeffaf/2D-temizlenmiş görsellerde otomatik `--keep-background`.
+- **TRELLIS.2 CUDA profilleri**: `--fa-fast` (F16 K/V hızlı FlashAttention), çok çekirdekli `--threads`, **Hızlı** modda `--steps 8 --box-uv` (~%40 daha hızlı), **Dengeli** (`12` adım `xatlas`) ve **Yüksek** (`16` adım `2K` atlas).
+- **SkinTokens CPU**: `skin-build.sh` içinde `-O3 -march=native` + `nproc` çekirdekli yerel derleme ve çalıştırmada `--postprocess` ağırlık temizleme.
+- **Hızlı iskelet ağırlıklandırma (`Studio/motion.mjs`)**: Sıfır bellek ayırmalı skaler ağırlık döngüsü.
+
+Ayrıntılı kurulum için [KURULUM.md](KURULUM.md), esinlenilen tüm açık kaynak projeler ve lisanslar için [KAYNAKLAR.md](KAYNAKLAR.md) ile uygulama içindeki **ⓘ Açık Kaynak** penceresine bak.
 
 SkinTokens CPU üzerinde farklı gövdelere kemik ve ağırlık tahmin eder. Otomatik yürüyüş klibi eklemez ve bazı modellerde UV dokusunu kaybedebilir. İnsansı hareket seti **Idle**, **Walk**, **Run**, **Wave** ve **Attack** kliplerinden oluşur. Üretimden sonra özellikle omuzları, dizleri ve ayakların yere temasını kontrol et.
 

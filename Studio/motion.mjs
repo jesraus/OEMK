@@ -5,6 +5,7 @@ import {
   dedup,
   prune,
   transformPrimitive,
+  cloneDocument,
 } from "@gltf-transform/functions";
 import { MeshoptSimplifier } from "meshoptimizer";
 import { Vector3, Quaternion, Euler, Matrix4 } from "three";
@@ -87,11 +88,16 @@ function findDenseMode1D(vals, winRadius, def = 0) {
 }
 
 function distToSeg(pt, a, b) {
-  const ab = b.clone().sub(a);
-  const lenSq = ab.lengthSq();
-  if (lenSq < 1e-10) return pt.distanceTo(a);
-  const t = clamp(pt.clone().sub(a).dot(ab) / lenSq, 0, 1);
-  return pt.distanceTo(a.clone().addScaledVector(ab, t));
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const abz = b.z - a.z;
+  const lenSq = abx * abx + aby * aby + abz * abz;
+  const apx = pt.x - a.x;
+  const apy = pt.y - a.y;
+  const apz = pt.z - a.z;
+  if (lenSq < 1e-10) return Math.hypot(apx, apy, apz);
+  const t = clamp((apx * abx + apy * aby + apz * abz) / lenSq, 0, 1);
+  return Math.hypot(apx - abx * t, apy - aby * t, apz - abz * t);
 }
 
 function safeUnitQuat(from, to, fallbackAxis) {
@@ -408,6 +414,15 @@ export function analyzeCharacter(doc, opts = {}) {
     0.072,
     0.17,
   );
+  const torsoZVals = torsoPts
+    .filter((p) => Math.abs(p.x) < torsoHalfW * 0.92)
+    .map((p) => p.z);
+  const torsoHalfD = clamp(
+    (quantile(torsoZVals, 0.86, 0.085) - quantile(torsoZVals, 0.14, -0.085)) *
+      0.5,
+    0.055,
+    0.135,
+  );
 
   const levelZ = (y, def = 0) => {
     const zs = slice(y, 0.032, (p) => Math.abs(p.x) < 0.14 && Math.abs(p.z) < 0.24).map(
@@ -420,6 +435,8 @@ export function analyzeCharacter(doc, opts = {}) {
   const chestZ = levelZ(chestY, hipsZ);
   const neckZ = levelZ(neckY, chestZ);
   const headZ = levelZ(headY, neckZ);
+  const torsoBackZ = chestZ - torsoHalfD;
+  const torsoFrontZ = chestZ + torsoHalfD;
 
   const headSlice = slice(headY, 0.045, (p) => Math.abs(p.x) < 0.24 && Math.abs(p.z) < 0.28);
   const hipsSlice = slice(hipsY, 0.04, (p) => Math.abs(p.x) < 0.24 && Math.abs(p.z) < 0.26);
@@ -823,6 +840,9 @@ export function analyzeCharacter(doc, opts = {}) {
     yMax,
     pts,
     torsoHalfW,
+    torsoHalfD,
+    torsoBackZ,
+    torsoFrontZ,
     crotchY,
     hipJointY,
     shY,
@@ -1502,62 +1522,188 @@ export async function extractSkeleton(src, dst, opts = {}) {
   return writeGeneratedSkeletonGlb(dst, analysis);
 }
 
-export async function rig(src, dst, opts = {}) {
-  const d = await readDoc(src);
-  const r = d.getRoot();
+function isCarriedPropPoint(pt, analysis) {
+  const {
+    torsoHalfW,
+    torsoBackZ,
+    crotchY,
+    hipJointY,
+    shY,
+    chestZ,
+    arms,
+    legs,
+    joints,
+  } = analysis;
 
-  // Preserve existing rig & animations if already skinned
-  if (r.listSkins().length || r.listAnimations().length) {
-    if (src !== dst) await copyFile(src, dst);
-    let skeletonWritten = false;
-    if (opts.skeletonDst) {
-      await extractExistingSkeletonDoc(d, opts.skeletonDst);
-      skeletonWritten = true;
+  // 1. Protect core head, neck, and central torso cylinder
+  const inHead =
+    pt.y > shY + 0.035 &&
+    Math.hypot(pt.x - joints.Head.x, pt.z - joints.Head.z) < 0.135;
+  if (inHead) return false;
+
+  // 2. Protect both legs and chunky boots
+  for (const s of [1, -1]) {
+    const leg = legs[s];
+    const legOuterX = Math.max(
+      Math.abs(leg.leg.x),
+      Math.abs(leg.foot.x),
+      torsoHalfW,
+    );
+    if (
+      pt.y < hipJointY + 0.04 &&
+      (distToSeg(pt, leg.upLeg, leg.leg) < 0.125 ||
+        distToSeg(pt, leg.leg, leg.foot) < 0.125 ||
+        (pt.y < 0.22 &&
+          (distToSeg(pt, leg.foot, leg.toe) < 0.145 ||
+            (s * pt.x >= -0.02 && s * pt.x < legOuterX + 0.12))))
+    ) {
+      return false;
     }
-    const jointCount = r
-      .listSkins()
-      .reduce((n, s) => n + s.listJoints().length, 0);
-    const clipNames = r.listAnimations().map((a) => a.getName());
-    return {
-      applied: true,
-      skipped: false,
-      preservedExisting: true,
-      warning:
-        "Model zaten iskelet/animasyon içeriyor; mevcut rig ve animasyonlar korundu.",
-      reasons: [],
-      jointCount,
-      clipNames,
-      propLockedVertices: 0,
-      skeletonWritten,
-    };
   }
 
-  const analysis = analyzeCharacter(d, opts);
-  if (!analysis.reliable) {
-    if (opts.keepOriginalOnUnreliable !== false && src !== dst) {
-      await copyFile(src, dst);
+  // 3. Back-mounted items (backpack, cape, quiver, back-sheathed weapon/shield)
+  const backCutZ = torsoBackZ - 0.055;
+  if (
+    pt.z < backCutZ &&
+    pt.y >= crotchY - 0.06 &&
+    pt.y <= shY + 0.24 &&
+    Math.abs(pt.x) < torsoHalfW * 2.35
+  ) {
+    // Ensure not part of upper arm or forearm
+    let nearArm = false;
+    for (const s of [1, -1]) {
+      const a = arms[s];
+      if (
+        distToSeg(pt, a.sh, a.elbow) < 0.068 ||
+        distToSeg(pt, a.elbow, a.hand) < 0.06
+      ) {
+        nearArm = true;
+        break;
+      }
     }
-    return {
-      applied: false,
-      skipped: true,
-      preservedExisting: false,
-      warning: analysis.warning,
-      reasons: analysis.reasons,
-      jointCount: 0,
-      clipNames: [],
-      propLockedVertices: 0,
-      skeletonWritten: false,
-    };
+    if (!nearArm) return true;
   }
 
-  const buf = r.listBuffers()[0] || d.createBuffer();
+  // 4. Handheld items protruding beyond symmetric hand / arm reach on either side
+  const symArmLen = Math.min(arms[1].finalLen, arms[-1].finalLen);
+  const symHandTipX = Math.min(
+    Math.abs(arms[1].handTip.x),
+    Math.abs(arms[-1].handTip.x),
+  );
+  for (const s of [1, -1]) {
+    const sideX = s * pt.x;
+    if (sideX <= 0.01) continue;
+    const a = arms[s];
+    const leg = legs[s];
+    const legOuterX = Math.max(
+      Math.abs(leg.leg.x),
+      Math.abs(leg.foot.x),
+      torsoHalfW,
+    );
+    // Protect torso core
+    if (
+      Math.abs(pt.x) < torsoHalfW * 1.1 &&
+      Math.abs(pt.z - chestZ) < 0.155 &&
+      pt.y > crotchY - 0.03
+    ) {
+      continue;
+    }
+    // Protect upper arm and proximal forearm (leave wrist/prop beyond symmetric arm length eligible)
+    const dUpper = distToSeg(pt, a.sh, a.elbow);
+    const dFore = distToSeg(pt, a.elbow, a.hand);
+    const dToSh = Math.hypot(pt.x - a.sh.x, pt.y - a.sh.y, pt.z - a.sh.z);
+    if (dUpper < 0.072 && dToSh < symArmLen * 0.92) continue;
+    if (dFore < 0.058 && dToSh < symArmLen * 0.98) continue;
+
+    const clearOfLegs =
+      pt.y >= Math.min(a.hand.y, hipJointY) - 0.11 ||
+      sideX > legOuterX + 0.14;
+    const beyondReach = clearOfLegs && dToSh > symArmLen * 1.0 + 0.018;
+    const farLateral =
+      sideX > Math.max(legOuterX + 0.06, symHandTipX + 0.025) &&
+      pt.y < a.sh.y + 0.34 &&
+      (pt.y >= 0.22 || sideX > legOuterX + 0.16);
+    const protrudingHandZ =
+      Math.abs(pt.z - chestZ) > 0.19 &&
+      sideX > torsoHalfW * 0.72 &&
+      pt.y >= hipJointY - 0.04 &&
+      Math.hypot(pt.x - a.hand.x, pt.y - a.hand.y, pt.z - a.hand.z) < 0.65;
+    if (beyondReach || farLateral || protrudingHandZ) return true;
+  }
+
+  return false;
+}
+
+function compactPrimitiveByTris(doc, prim, keepTriIndices) {
+  const oldIndicesAcc = prim.getIndices();
+  const posAttr = prim.getAttribute("POSITION");
+  if (!posAttr) return 0;
+  const vCount = posAttr.getCount();
+  const getIdx = oldIndicesAcc
+    ? (k) => oldIndicesAcc.getScalar(k)
+    : (k) => k;
+  const remap = new Int32Array(vCount).fill(-1);
+  const usedVerts = [];
+  const newIndices = [];
+
+  for (const tri of keepTriIndices) {
+    const base = tri * 3;
+    const i0 = getIdx(base);
+    const i1 = getIdx(base + 1);
+    const i2 = getIdx(base + 2);
+    for (const vi of [i0, i1, i2]) {
+      let ni = remap[vi];
+      if (ni === -1) {
+        ni = usedVerts.length;
+        remap[vi] = ni;
+        usedVerts.push(vi);
+      }
+      newIndices.push(ni);
+    }
+  }
+
+  if (!newIndices.length) return 0;
+  const buf = doc.getRoot().listBuffers()[0] || doc.createBuffer();
+  const newVCount = usedVerts.length;
+
+  for (const sem of prim.listSemantics()) {
+    const attr = prim.getAttribute(sem);
+    const arr = attr.getArray();
+    const es = attr.getElementSize();
+    const Ctor = arr.constructor;
+    const outArr = new Ctor(newVCount * es);
+    for (let ni = 0; ni < newVCount; ni++) {
+      const oi = usedVerts[ni];
+      const srcOff = oi * es;
+      const dstOff = ni * es;
+      for (let k = 0; k < es; k++) outArr[dstOff + k] = arr[srcOff + k];
+    }
+    const newAttr = doc
+      .createAccessor()
+      .setType(attr.getType())
+      .setNormalized(attr.getNormalized())
+      .setArray(outArr)
+      .setBuffer(buf);
+    prim.setAttribute(sem, newAttr);
+  }
+
+  const IdxCtor = newVCount > 65535 ? Uint32Array : Uint16Array;
+  const newIdxAcc = doc
+    .createAccessor()
+    .setType("SCALAR")
+    .setArray(new IdxCtor(newIndices))
+    .setBuffer(buf);
+  prim.setIndices(newIdxAcc);
+  return keepTriIndices.length;
+}
+
+function bakeSingleMeshNode(doc) {
+  const r = doc.getRoot();
   const scene = r.listScenes()[0];
   const meshNodes = r.listNodes().filter((n) => n.getMesh());
   if (!meshNodes.length) {
     throw Error("Modelde işlenebilir üçgen yüzey bulunamadı.");
   }
-
-  // Bake world transforms into single mesh node if not already baked
   const node = meshNodes[0];
   const primaryMesh = node.getMesh();
   const worlds = meshNodes.map((mn) => mn.getWorldMatrix());
@@ -1591,6 +1737,195 @@ export async function rig(src, dst, opts = {}) {
     if (!mn.listChildren().length) mn.dispose();
     if (m && m !== primaryMesh) m.dispose();
   }
+  return { node, primaryMesh };
+}
+
+async function splitCarriedProps(doc, analysis, opts = {}) {
+  const { H, cx, cz, yMin } = analysis;
+  const { primaryMesh } = bakeSingleMeshNode(doc);
+  const ps = primaryMesh.listPrimitives();
+
+  let totalTris = 0;
+  let totalPropTris = 0;
+  const perPrim = [];
+  const pt = V();
+
+  for (const p of ps) {
+    const posAttr = p.getAttribute("POSITION");
+    if (!posAttr) continue;
+    const vCount = posAttr.getCount();
+    const flags = new Uint8Array(vCount);
+    const posArr = posAttr.getArray();
+    for (let i = 0; i < vCount; i++) {
+      pt.set(
+        (posArr[i * 3] - cx) / H,
+        (posArr[i * 3 + 1] - yMin) / H,
+        (posArr[i * 3 + 2] - cz) / H,
+      );
+      if (isCarriedPropPoint(pt, analysis)) flags[i] = 1;
+    }
+
+    const idxAcc = p.getIndices();
+    const triCount = Math.floor((idxAcc ? idxAcc.getCount() : vCount) / 3);
+    const bodyTris = [];
+    const propTris = [];
+    for (let t = 0; t < triCount; t++) {
+      const i0 = idxAcc ? idxAcc.getScalar(t * 3) : t * 3;
+      const i1 = idxAcc ? idxAcc.getScalar(t * 3 + 1) : t * 3 + 1;
+      const i2 = idxAcc ? idxAcc.getScalar(t * 3 + 2) : t * 3 + 2;
+      const hits = flags[i0] + flags[i1] + flags[i2];
+      if (hits >= 2) propTris.push(t);
+      else bodyTris.push(t);
+    }
+    totalTris += triCount;
+    totalPropTris += propTris.length;
+    perPrim.push({ prim: p, bodyTris, propTris });
+  }
+
+  // Safety guard: never strip if no props detected or if >55% of mesh would be deleted
+  if (totalPropTris < 4 || totalPropTris > totalTris * 0.55) {
+    return {
+      propTriangles: 0,
+      bodyTriangles: totalTris,
+      propsWritten: false,
+    };
+  }
+
+  let propsWritten = false;
+  if (opts.propsDst) {
+    const propDoc = cloneDocument(doc);
+    const propMesh = propDoc
+      .getRoot()
+      .listNodes()
+      .find((n) => n.getMesh())
+      .getMesh();
+    const propPrims = propMesh.listPrimitives();
+    for (let k = 0; k < perPrim.length; k++) {
+      const pp = propPrims[k];
+      if (!perPrim[k].propTris.length) {
+        propMesh.removePrimitive(pp);
+        pp.dispose();
+      } else {
+        compactPrimitiveByTris(propDoc, pp, perPrim[k].propTris);
+      }
+    }
+    await propDoc.transform(prune());
+    propDoc.getRoot().listScenes()[0]?.setExtras({ detachedProps: true });
+    await io.write(opts.propsDst, propDoc);
+    propsWritten = true;
+  }
+
+  for (const { prim, bodyTris } of perPrim) {
+    if (!bodyTris.length) {
+      primaryMesh.removePrimitive(prim);
+      prim.dispose();
+    } else {
+      compactPrimitiveByTris(doc, prim, bodyTris);
+    }
+  }
+  await doc.transform(prune());
+
+  return {
+    propTriangles: totalPropTris,
+    bodyTriangles: totalTris - totalPropTris,
+    propsWritten,
+  };
+}
+
+export async function detachProps(src, bodyDst, propsDst, opts = {}) {
+  const d = await readDoc(src);
+  const analysis = analyzeCharacter(d, opts);
+  if (!analysis.reliable) {
+    if (src !== bodyDst) await copyFile(src, bodyDst);
+    return {
+      propTriangles: 0,
+      bodyTriangles: 0,
+      propsWritten: false,
+      warning: analysis.warning,
+    };
+  }
+  const split = await splitCarriedProps(d, analysis, { propsDst });
+  await io.write(bodyDst, d);
+  return { ...split, warning: "" };
+}
+
+export async function rig(src, dst, opts = {}) {
+  const d = await readDoc(src);
+  const r = d.getRoot();
+
+  // Preserve existing rig & animations if already skinned
+  if (r.listSkins().length || r.listAnimations().length) {
+    if (src !== dst) await copyFile(src, dst);
+    let skeletonWritten = false;
+    if (opts.skeletonDst) {
+      await extractExistingSkeletonDoc(d, opts.skeletonDst);
+      skeletonWritten = true;
+    }
+    const jointCount = r
+      .listSkins()
+      .reduce((n, s) => n + s.listJoints().length, 0);
+    const clipNames = r.listAnimations().map((a) => a.getName());
+    return {
+      applied: true,
+      skipped: false,
+      preservedExisting: true,
+      warning:
+        "Model zaten iskelet/animasyon içeriyor; mevcut rig ve animasyonlar korundu.",
+      reasons: [],
+      jointCount,
+      clipNames,
+      propLockedVertices: 0,
+      propTriangles: 0,
+      propsWritten: false,
+      skeletonWritten,
+    };
+  }
+
+  const propMode =
+    opts.propMode ||
+    (["left", "right"].includes(opts.propLock) ? opts.propLock : "none");
+  const lockOpts = {
+    ...opts,
+    propLock: ["left", "right"].includes(propMode) ? propMode : "none",
+  };
+
+  let analysis = analyzeCharacter(d, lockOpts);
+  if (!analysis.reliable) {
+    if (opts.keepOriginalOnUnreliable !== false && src !== dst) {
+      await copyFile(src, dst);
+    }
+    return {
+      applied: false,
+      skipped: true,
+      preservedExisting: false,
+      warning: analysis.warning,
+      reasons: analysis.reasons,
+      jointCount: 0,
+      clipNames: [],
+      propLockedVertices: 0,
+      propTriangles: 0,
+      propsWritten: false,
+      skeletonWritten: false,
+    };
+  }
+
+  let propTriangles = 0;
+  let propsWritten = false;
+  if (propMode === "remove" || propMode === "detach") {
+    const split = await splitCarriedProps(d, analysis, {
+      propsDst: propMode === "detach" ? opts.propsDst : null,
+    });
+    propTriangles = split.propTriangles;
+    propsWritten = split.propsWritten;
+    if (propTriangles > 0) {
+      const refined = analyzeCharacter(d, lockOpts);
+      if (refined.reliable) analysis = refined;
+    }
+  }
+
+  const buf = r.listBuffers()[0] || d.createBuffer();
+  const scene = r.listScenes()[0];
+  const { node, primaryMesh } = bakeSingleMeshNode(d);
 
   const ps = primaryMesh.listPrimitives();
   const { skin, bones, by, clipNames, acc } = buildRigAndAnimations(
@@ -1724,83 +2059,154 @@ export async function rig(src, dst, opts = {}) {
     return beyondReach || outsideLateral || protrudingZ || nearHand;
   }
 
+  // Precompute scalar segment descriptors for fast zero-allocation skinning loop
+  const fastSegs = segs.map(({ a, ab, i: j, name, rad }) => ({
+    ax: a.x,
+    ay: a.y,
+    az: a.z,
+    abx: ab.x,
+    aby: ab.y,
+    abz: ab.z,
+    abLenSq: ab.x * ab.x + ab.y * ab.y + ab.z * ab.z,
+    invDenom: 1 / (0.76 + rad * 3),
+    j,
+    isLeft: name.startsWith("Left"),
+    isRight: name.startsWith("Right"),
+    arm: /Arm|Hand/.test(name),
+    leg: /Leg|Foot|Toe/.test(name),
+    isHead: name === "Head",
+  }));
+
+  const pt = V();
   for (const p of ps) {
     const posAttr = p.getAttribute("POSITION");
+    const posArr = posAttr.getArray();
     const len = posAttr.getCount();
     const jointsArr = new Uint8Array(len * 4);
     const weightsArr = new Float32Array(len * 4);
+    const invH = 1 / H;
 
     for (let i = 0; i < len; i++) {
-      const [wx, wy, wz] = posAttr.getElement(i, []);
-      const pt = V((wx - cx) / H, (wy - yMin) / H, (wz - cz) / H);
-      const ax = Math.abs(pt.x);
-      const y = pt.y;
+      const px = (posArr[i * 3] - cx) * invH;
+      const py = (posArr[i * 3 + 1] - yMin) * invH;
+      const pz = (posArr[i * 3 + 2] - cz) * invH;
+      const ax = Math.abs(px);
+      const y = py;
 
-      if (isLockedPropPoint(pt)) {
-        jointsArr[i * 4] = lockHandIdx;
-        weightsArr[i * 4] = 1;
-        propLockedVertices++;
-        continue;
+      if (lockS) {
+        pt.set(px, py, pz);
+        if (isLockedPropPoint(pt)) {
+          jointsArr[i * 4] = lockHandIdx;
+          weightsArr[i * 4] = 1;
+          propLockedVertices++;
+          continue;
+        }
       }
 
-      const ptSide = pt.x >= 0 ? 1 : -1;
+      const ptSide = px >= 0 ? 1 : -1;
       const abSide = armBounds[ptSide];
-      const list = [];
+      let c0 = Infinity,
+        c1 = Infinity,
+        c2 = Infinity,
+        c3 = Infinity;
+      let j0 = -1,
+        j1 = -1,
+        j2 = -1,
+        j3 = -1;
 
-      for (const { a, ab, i: j, name, rad } of segs) {
-        const isLeft = name.startsWith("Left");
-        const isRight = name.startsWith("Right");
-        if ((isLeft && pt.x < 0) || (isRight && pt.x >= 0)) continue;
-        const arm = /Arm|Hand/.test(name);
-        const leg = /Leg|Foot|Toe/.test(name);
+      for (let sIdx = 0; sIdx < fastSegs.length; sIdx++) {
+        const sg = fastSegs[sIdx];
+        if ((sg.isLeft && px < 0) || (sg.isRight && px >= 0)) continue;
         if (
-          arm &&
+          sg.arm &&
           (ax < abSide.shXAbs * 0.52 || y > abSide.maxY || y < abSide.minY)
         ) {
           continue;
         }
-        if (leg && (y > hipJointY + 0.075 || ax > abSide.legOuterX + 0.14)) {
+        if (sg.leg && (y > hipJointY + 0.075 || ax > abSide.legOuterX + 0.14)) {
           continue;
         }
-        if (!arm && !leg && y < crotchY - 0.12) continue;
+        if (!sg.arm && !sg.leg && y < crotchY - 0.12) continue;
 
-        const diff = pt.clone().sub(a);
-        const abLenSq = ab.lengthSq();
-        const t = abLenSq > 1e-10 ? clamp(diff.dot(ab) / abLenSq, 0, 1) : 0;
-        diff.addScaledVector(ab, -t);
-        let cost = diff.lengthSq() / (0.76 + rad * 3);
-        if (name === "Head" && y > shY + 0.065 && ax < 0.19) cost *= 0.23;
-        if (name === "Head" && ax > 0.2) cost *= 4.0;
-        if (arm) {
+        const dx = px - sg.ax;
+        const dy = py - sg.ay;
+        const dz = pz - sg.az;
+        const t =
+          sg.abLenSq > 1e-10
+            ? clamp(
+                (dx * sg.abx + dy * sg.aby + dz * sg.abz) / sg.abLenSq,
+                0,
+                1,
+              )
+            : 0;
+        const rx = dx - sg.abx * t;
+        const ry = dy - sg.aby * t;
+        const rz = dz - sg.abz * t;
+        let cost = (rx * rx + ry * ry + rz * rz) * sg.invDenom;
+        if (sg.isHead) {
+          if (y > shY + 0.065 && ax < 0.19) cost *= 0.23;
+          if (ax > 0.2) cost *= 4.0;
+        }
+        if (sg.arm) {
           const border =
             abSide.shXAbs * 0.81 + clamp((shY - y) * 0.38, 0, 0.066);
           cost = cost * 0.73 + clamp((border - ax) * 0.35, -0.007, 0.035);
         }
-        if (leg && y < crotchY) cost *= 0.61;
-        list.push([cost, j]);
+        if (sg.leg && y < crotchY) cost *= 0.61;
+
+        if (cost < c3) {
+          if (cost < c2) {
+            c3 = c2;
+            j3 = j2;
+            if (cost < c1) {
+              c2 = c1;
+              j2 = j1;
+              if (cost < c0) {
+                c1 = c0;
+                j1 = j0;
+                c0 = cost;
+                j0 = sg.j;
+              } else {
+                c1 = cost;
+                j1 = sg.j;
+              }
+            } else {
+              c2 = cost;
+              j2 = sg.j;
+            }
+          } else {
+            c3 = cost;
+            j3 = sg.j;
+          }
+        }
       }
 
-      if (!list.length) {
-        // Fallback for extreme outlier vertices far outside body envelope: bind to nearest hand/hips
-        const handNode = by[(pt.x >= 0 ? "Left" : "Right") + "Hand"];
+      if (j0 === -1) {
+        const handNode = by[(px >= 0 ? "Left" : "Right") + "Hand"];
         jointsArr[i * 4] = handNode.i;
         weightsArr[i * 4] = 1;
         continue;
       }
 
-      list.sort((a, b) => a[0] - b[0]);
-      let sum = 0;
       const smooth = y > 0.5 && ax > 0.075 ? 0.00185 : 0.0008;
-      for (let j = 0; j < Math.min(4, list.length); j++) {
-        jointsArr[i * 4 + j] = list[j][1];
-        sum += weightsArr[i * 4 + j] = Math.exp(
-          (list[0][0] - list[j][0]) / smooth,
-        );
-      }
-      for (let j = 0; j < 4; j++) {
-        weightsArr[i * 4 + j] /= sum || 1;
-        if (!weightsArr[i * 4 + j]) jointsArr[i * 4 + j] = 0;
-      }
+      const invSmooth = 1 / smooth;
+      const base = i * 4;
+      let w0 = 1;
+      let w1 = j1 >= 0 ? Math.exp((c0 - c1) * invSmooth) : 0;
+      let w2 = j2 >= 0 ? Math.exp((c0 - c2) * invSmooth) : 0;
+      let w3 = j3 >= 0 ? Math.exp((c0 - c3) * invSmooth) : 0;
+      if (w1 < 1e-6) w1 = 0;
+      if (w2 < 1e-6) w2 = 0;
+      if (w3 < 1e-6) w3 = 0;
+      const invSum = 1 / (w0 + w1 + w2 + w3 || 1);
+      weightsArr[base] = w0 * invSum;
+      weightsArr[base + 1] = w1 * invSum;
+      weightsArr[base + 2] = w2 * invSum;
+      weightsArr[base + 3] = w3 * invSum;
+      jointsArr[base] = weightsArr[base] ? j0 : 0;
+      jointsArr[base + 1] = weightsArr[base + 1] ? j1 : 0;
+      jointsArr[base + 2] = weightsArr[base + 2] ? j2 : 0;
+      jointsArr[base + 3] = weightsArr[base + 3] ? j3 : 0;
     }
 
     p.setAttribute("JOINTS_0", acc("VEC4", jointsArr)).setAttribute(
@@ -1826,6 +2232,8 @@ export async function rig(src, dst, opts = {}) {
     jointCount: bones.length,
     clipNames,
     propLockedVertices,
+    propTriangles,
+    propsWritten,
     skeletonWritten,
     metrics: {
       H,

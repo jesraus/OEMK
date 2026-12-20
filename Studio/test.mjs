@@ -7,7 +7,8 @@ import { Document, NodeIO } from "@gltf-transform/core";
 import { Vector3, Quaternion, Matrix4 } from "three";
 import sharp from "sharp";
 import { outline } from "./outline.mjs";
-import { rig, extractSkeleton } from "./motion.mjs";
+import { rig, extractSkeleton, detachProps } from "./motion.mjs";
+import { prepareInputImage } from "./preprocess.mjs";
 
 const io = new NodeIO();
 
@@ -53,6 +54,7 @@ async function createSyntheticHumanoidGlb(dst, opts = {}) {
     leftLegSplay = 0.04,
     rightLegSplay = 0.04,
     heldRightProp = false,
+    backProp = false,
     lying = false,
   } = opts;
 
@@ -112,6 +114,19 @@ async function createSyntheticHumanoidGlb(dst, opts = {}) {
         0.03,
         16,
         8,
+      );
+    }
+
+    // Back-mounted backpack / shield protruding behind torso (-Z)
+    if (backProp) {
+      addTube(
+        positions,
+        indices,
+        [0, 0.96, -0.44],
+        [0, 1.38, -0.44],
+        0.13,
+        10,
+        10,
       );
     }
   }
@@ -471,4 +486,77 @@ test("Karakter • mevcut iskeletli GLB’de orijinal rig ve animasyonları koru
     customDoc.getRoot().listMeshes()[0].listPrimitives()[0].getAttribute("POSITION").getCount() >
       0,
   );
+});
+
+test("Karakter • eldeki kılıç ve sırttaki çanta ayrılır (temiz rig + ayrı -Props.glb)", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "oemk-detach-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const src = join(dir, "armed.glb");
+  const dst = join(dir, "armed-clean-rig.glb");
+  const propsDst = join(dir, "armed-Props.glb");
+
+  await createSyntheticHumanoidGlb(src, {
+    leftArmAngleDeg: 45,
+    rightArmAngleDeg: 45,
+    heldRightProp: true,
+    backProp: true,
+  });
+
+  const res = await rig(src, dst, { propMode: "detach", propsDst });
+  assert.equal(res.applied, true);
+  assert.equal(res.skipped, false);
+  assert.equal(res.propsWritten, true);
+  assert.ok(res.propTriangles > 50, "Eşya üçgenleri ayrılmalı: " + res.propTriangles);
+
+  const bodyDoc = await io.readBinary(new Uint8Array(await readFile(dst)));
+  const bodyPos = bodyDoc
+    .getRoot()
+    .listMeshes()[0]
+    .listPrimitives()[0]
+    .getAttribute("POSITION");
+  let minX = Infinity,
+    minZ = Infinity;
+  for (let i = 0; i < bodyPos.getCount(); i++) {
+    const [x, , z] = bodyPos.getElement(i, []);
+    if (x < minX) minX = x;
+    if (z < minZ) minZ = z;
+  }
+  assert.ok(minX > -0.9, "Kılıç gövdeden çıkarılmış olmalı, minX=" + minX);
+  assert.ok(minZ > -0.42, "Sırt çantası gövdeden çıkarılmış olmalı, minZ=" + minZ);
+
+  const propDoc = await io.readBinary(new Uint8Array(await readFile(propsDst)));
+  const propPos = propDoc
+    .getRoot()
+    .listMeshes()[0]
+    .listPrimitives()[0]
+    .getAttribute("POSITION");
+  assert.ok(propPos.getCount() > 30, "Ayrılan -Props.glb köşe içermeli");
+  assert.equal(propDoc.getRoot().listScenes()[0].getExtras().detachedProps, true);
+});
+
+test("Karakter • orijinal modelde sadece eşya ayırma (detachProps)", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "oemk-detach-orig-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const src = join(dir, "pack.glb");
+  const bodyDst = join(dir, "pack-body.glb");
+  const propsDst = join(dir, "pack-props.glb");
+
+  await createSyntheticHumanoidGlb(src, { backProp: true });
+  const res = await detachProps(src, bodyDst, propsDst);
+  assert.equal(res.propsWritten, true);
+  assert.ok(res.propTriangles > 30);
+});
+
+test("Görsel ön-işleme • şeffaf boş kenarları kırpar ve kare ortalar", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "oemk-prep-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const src = join(dir, "sparse.png");
+  const dst = join(dir, "prepped.png");
+  const svg =
+    '<svg width="600" height="600" xmlns="http://www.w3.org/2000/svg"><rect x="260" y="200" width="80" height="200" fill="#ff7a33"/></svg>';
+  await sharp(Buffer.from(svg)).png().toFile(src);
+  const info = await prepareInputImage(src, dst, { maxSize: 512 });
+  assert.equal(info.preMatted, true);
+  assert.equal(info.width, info.height);
+  assert.ok(info.width >= 256 && info.width <= 512);
 });

@@ -39,8 +39,78 @@ $("copy").onclick = async () => {
 $("help").onclick = () =>
   dialog(
     "OEMK nasıl kullanılır?",
-    "1. Genel nesne, ev, ekipman veya aksesuar için tek bir görsel seç. İşlemcide TripoSR, ekran kartında TRELLIS.2 çalışır. Fotoğrafta görünmeyen yüzeyler tahmin edilir.\n\n2. Logo veya harfte dış hatlardan kalınlık verilir. Şeffaf PNG en güvenilir girdidir. Yazıyı doğrudan yazabilir veya görsel yükleyebilirsin. SVG önce piksellere çevrilir.\n\n3. Karakterde kolları açık tam boy bir görsel veya mevcut GLB seç. Çıktı olarak yalnızca Orijinal (değiştirmeden), Uyarlanmış rig + 5 hareket, Sadece iskelet (ayrı GLB), Tümü (ayrı dosyalar) veya SkinTokens seçebilirsin. Elde silah/asa varsa sol veya sağ el kilidini aç.\n\n4. Önizleme anahtarıyla Orijinal, Uyarlanmış ve İskelet arasında geç; PNG kaydet ile mevcut açının görüntüsünü al. Aktif modeli GLB, Blender veya Three.js projesine aktar.",
+    "1. Genel nesne, ev, ekipman veya aksesuar için tek bir görsel seç. Hız / Kalite profiliyle hızlı taslak veya detaylı üretim seçebilirsin. İşlemcide TripoSR, ekran kartında TRELLIS.2 çalışır.\n\n2. Logo veya harfte dış hatlardan kalınlık verilir. Şeffaf PNG en güvenilir girdidir. Yazıyı doğrudan yazabilir veya görsel yükleyebilirsin.\n\n3. Karakterde elinde veya sırtında kılıç, asa, çanta gibi eşyalar varsa üretimden önce 'Görselden el/sırt eşyası çıkar (2D)' ile temizleyebilir ya da 3D aşamada 'Eşya işleme' menüsünden çıkarıp ayrı -Props.glb olarak ayırabilirsin.\n\n4. Önizleme anahtarıyla Orijinal, Uyarlanmış, İskelet ve Eşyalar arasında geç; PNG kaydet ile görüntü al. OEMK tamamen açık kaynaklıdır (MIT Lisansı · github.com/jesraus/OEMK).",
   );
+$("about").onclick = async () => {
+  const info = await api("about").catch(() => ({
+    name: "OEMK",
+    version: "1.2.0",
+    license: "MIT",
+    repo: "https://github.com/jesraus/OEMK",
+    installDoc: "",
+    sourcesDoc: "",
+  }));
+  dialog(
+    "OEMK " + (info.version || "1.2.0") + " · Tamamen Açık Kaynak",
+    "OEMK (MIT Lisansı) ücretsiz, çevrimdışı çalışan ve tamamen açık kaynaklı yerel 3D üretim atölyesidir.",
+    "",
+    true,
+  );
+  const box = $("analysis");
+  const badge = document.createElement("div");
+  badge.className = "os-badge";
+  badge.textContent =
+    "Açık Kaynak · MIT Lisansı · " + (info.repo || "https://github.com/jesraus/OEMK");
+  box.append(badge);
+
+  const tabs = document.createElement("div");
+  tabs.className = "about-tabs";
+  const content = document.createElement("div");
+  content.className = "about-box";
+
+  const sections = [
+    [
+      "Açık Kaynak & İyileştirmeler",
+      [
+        "OEMK tamamen açık kaynaklıdır (MIT Lisansı) ve tüm kaynak kodu GitHub üzerinde herkesin erişimine açıktır:",
+        "https://github.com/jesraus/OEMK",
+        "",
+        "Hiçbir ücretli bulut API, abonelik veya telemetri kullanmaz. Görsellerin ve 3D modellerin yalnızca kendi bilgisayarında işlenir.",
+        "",
+        "OEMK 1.2 hız ve kalite iyileştirmeleri:",
+        "• Akıllı görsel ön-işleme (preprocess.mjs): Şeffaf görsellerde boş kenarları kırpar, özneyi ortalar ve fazla büyük görselleri hızlı ölçekler.",
+        "• TripoSR / Modelado hız profilleri: Hızlı (192), Dengeli (256), Yüksek (384 --step 1) ve şeffaf görselde otomatik --keep-background.",
+        "• TRELLIS.2 CUDA optimizasyonları: --fa-fast (F16 FlashAttention), çok çekirdekli --threads, Hızlı modda --steps 8 + --box-uv (~%40 daha hızlı).",
+        "• SkinTokens CPU optimizasyonları: --postprocess ağırlık temizleme ve derlemede -O3 -march=native + tüm çekirdekler.",
+        "• Sıfır bellek ayırmalı iskelet ağırlıklandırma (motion.mjs) + 2D/3D el ve sırt eşyası ayırma (-Props.glb).",
+      ].join("\n"),
+    ],
+    [
+      "Nasıl Kurulur?",
+      info.installDoc ||
+        "1. GitHub Releases sayfasından OEMK-Windows.zip indirip kısa bir klasöre (ör. C:\\OEMK) çıkarın.\n2. PowerShell 7 ile klasörde ./Kur.ps1 -SkipGPU -SkipSkin (CPU) veya ./Kur.ps1 (tüm motorlar) çalıştırın.\n3. Kurulum bitince OEMK.exe dosyasına çift tıklayın.\nAyrıntılar kök dizindeki KURULUM.md dosyasındadır.",
+    ],
+    [
+      "Esinlenilen Kaynaklar",
+      info.sourcesDoc ||
+        "OEMK aşağıdaki açık kaynak projelerden güç alır ve esinlenir:\n• Modelado & TripoSR (VAST-AI-Research/TripoSR, alegauss/modelado)\n• Microsoft TRELLIS.2 & trellis.cpp (microsoft/TRELLIS.2, pwilkin/trellis.cpp)\n• SkinTokens CPU (localai-org/skin-tokens.cpp)\n• Blender Rigger (asu37/Rigger)\n• Three.js, glTF-Transform, Meshoptimizer, sharp, d3-contour\nAyrıntılı liste ve lisanslar kök dizindeki KAYNAKLAR.md dosyasındadır.",
+    ],
+  ];
+
+  sections.forEach(([label, text], idx) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (idx === 0) b.classList.add("on");
+    b.onclick = () => {
+      [...tabs.children].forEach((x) => x.classList.remove("on"));
+      b.classList.add("on");
+      content.textContent = text;
+    };
+    tabs.append(b);
+  });
+  content.textContent = sections[0][1];
+  box.append(tabs, content);
+};
 let toastId;
 function toast(text) {
   $("toast").textContent = text;
@@ -49,7 +119,8 @@ function toast(text) {
   toastId = setTimeout(() => ($("toast").hidden = true), 3300);
 }
 let custom = null,
-  typed = false;
+  typed = false,
+  cleanedImage = false;
 let scanning=true;
 let machine = {},
   state = {},
@@ -318,19 +389,20 @@ function settings() {
   $("engineLabel").hidden = flat();
   $("budgetLabel").hidden =
     flat() || (isChar && ["original", "skeleton"].includes(m));
-  $("qualityLabel").hidden = flat() || $("engine").value !== "cpu";
+  $("qualityLabel").hidden = flat() || $("engine").value === "base";
+  $("cleanPropsBtn").hidden = !isChar || $("engine").value === "base";
   $("charSettings").hidden = !isChar;
   $("propLockLabel").hidden =
-    !isChar || !["both", "human", "skeleton"].includes(m);
+    !isChar || !["both", "human", "skeleton", "original"].includes(m);
   const charDescriptions = {
-    both: "Orijinal ham GLB, uyarlanmış 5 hareketli rig ve ayrı iskelet GLB birlikte üretilir; önizlemeden tek tıkla geçiş yapılır.",
+    both: "Orijinal ham GLB, uyarlanmış 5 hareketli rig ve ayrı iskelet GLB birlikte üretilir; eşya ayırma seçilirse -Props.glb de çıkarılır.",
     human:
-      "Gövde ekseni ve eklemler ayrı hesaplanır; poz açısı telafisiyle 5 hareket eklenir. Güvenilir olmayan pozda orijinal korunur.",
+      "Gövde ekseni ve eklemler ayrı hesaplanır; poz açısı telafisiyle 5 hareket eklenir. El/sırt eşyalarını kilitleyebilir, çıkarabilir veya ayırabilirsin.",
     skeleton:
       "Gerçek kemik hiyerarşisi ve 5 hareket ayrı GLB olarak çıkarılır. Mevcut iskeletli GLB’de orijinal rig ve animasyonlar korunur.",
     original:
-      "Model sadeleştirme (optimize) ve rig uygulanmadan ham orijinal GLB olarak kaydedilir.",
-    skin: "Deneysel otomatik iskelet. Hazır hareket yok, UV dokuları kaybolabilir.",
+      "Model sadeleştirme ve rig uygulanmadan ham orijinal GLB olarak kaydedilir; dilersen el/sırt eşyaları ayrılabilir.",
+    skin: "Deneysel otomatik iskelet (--postprocess açık). Hazır hareket yok, UV dokuları kaybolabilir.",
   };
   const descriptions = {
     object: "Nesneyi tek başına, sade bir fonda göster.",
@@ -392,6 +464,7 @@ async function upload(f) {
     if (f.type === "image/svg+xml" && !flat()) $("kind").value = "logo";
   }
   typed = false;
+  cleanedImage = false;
   custom = { src, name: f.name.replace(/\.[^.]+$/, "").slice(0, 36) };
 
   $("preview").src = src;
@@ -406,6 +479,225 @@ $("drop").ondragover = (e) => e.preventDefault();
 $("drop").ondrop = (e) => {
   e.preventDefault();
   upload(e.dataTransfer.files[0]);
+};
+
+// 2D Interactive Prop / Accessory Cleaner (hand & back items before 3D generation)
+const propCanvas = $("propCanvas");
+const propCtx = propCanvas.getContext("2d", { willReadFrequently: true });
+let propOrigCanvas = null;
+let propUndoStack = [];
+let propTool = "erase";
+let propDrawing = false;
+let propLast = null;
+
+function pushPropUndo() {
+  propUndoStack.push(
+    propCtx.getImageData(0, 0, propCanvas.width, propCanvas.height),
+  );
+  if (propUndoStack.length > 15) propUndoStack.shift();
+}
+
+function paintPropStroke(x0, y0, x1, y1) {
+  const r = Math.max(3, Number($("brushSize").value) || 28);
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  const steps = Math.max(1, Math.ceil(dist / (r * 0.35)));
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    const x = x0 + (x1 - x0) * t;
+    const y = y0 + (y1 - y0) * t;
+    propCtx.save();
+    propCtx.beginPath();
+    propCtx.arc(x, y, r, 0, Math.PI * 2);
+    if (propTool === "erase") {
+      propCtx.globalCompositeOperation = "destination-out";
+      propCtx.fillStyle = "#000";
+      propCtx.fill();
+    } else if (propOrigCanvas) {
+      propCtx.clip();
+      propCtx.drawImage(propOrigCanvas, 0, 0);
+    }
+    propCtx.restore();
+  }
+}
+
+function propCanvasCoords(e) {
+  const rect = propCanvas.getBoundingClientRect();
+  return [
+    ((e.clientX - rect.left) / Math.max(1, rect.width)) * propCanvas.width,
+    ((e.clientY - rect.top) / Math.max(1, rect.height)) * propCanvas.height,
+  ];
+}
+
+propCanvas.addEventListener("pointerdown", (e) => {
+  propCanvas.setPointerCapture(e.pointerId);
+  pushPropUndo();
+  propDrawing = true;
+  propLast = propCanvasCoords(e);
+  paintPropStroke(propLast[0], propLast[1], propLast[0], propLast[1]);
+});
+propCanvas.addEventListener("pointermove", (e) => {
+  if (!propDrawing || !propLast) return;
+  const cur = propCanvasCoords(e);
+  paintPropStroke(propLast[0], propLast[1], cur[0], cur[1]);
+  propLast = cur;
+});
+propCanvas.addEventListener("pointerup", () => {
+  propDrawing = false;
+  propLast = null;
+});
+
+$("brushSize").oninput = () =>
+  ($("brushOut").textContent = $("brushSize").value);
+$("toolErase").onclick = () => {
+  propTool = "erase";
+  $("toolErase").classList.add("on");
+  $("toolRestore").classList.remove("on");
+};
+$("toolRestore").onclick = () => {
+  propTool = "restore";
+  $("toolRestore").classList.add("on");
+  $("toolErase").classList.remove("on");
+};
+$("propUndo").onclick = () => {
+  const prev = propUndoStack.pop();
+  if (prev) propCtx.putImageData(prev, 0, 0);
+};
+$("propReset").onclick = () => {
+  if (!propOrigCanvas) return;
+  pushPropUndo();
+  propCtx.clearRect(0, 0, propCanvas.width, propCanvas.height);
+  propCtx.drawImage(propOrigCanvas, 0, 0);
+};
+$("propAuto").onclick = () => {
+  pushPropUndo();
+  const w = propCanvas.width,
+    h = propCanvas.height;
+  const imgData = propCtx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+
+  // Detect if corners are already transparent or solid background
+  const corners = [
+    0,
+    (w - 1) * 4,
+    (h - 1) * w * 4,
+    ((h - 1) * w + (w - 1)) * 4,
+  ];
+  const transparentCorners = corners.filter((i) => d[i + 3] < 30).length;
+  const hasAlpha = transparentCorners >= 3;
+
+  // If opaque solid background, flood-fill remove border background first
+  if (!hasAlpha) {
+    let br = 0,
+      bg = 0,
+      bb = 0;
+    for (const i of corners) {
+      br += d[i];
+      bg += d[i + 1];
+      bb += d[i + 2];
+    }
+    br /= 4;
+    bg /= 4;
+    bb /= 4;
+    const vis = new Uint8Array(w * h);
+    const q = [];
+    for (let x = 0; x < w; x++) {
+      q.push(x, (h - 1) * w + x);
+    }
+    for (let y = 0; y < h; y++) {
+      q.push(y * w, y * w + (w - 1));
+    }
+    let head = 0;
+    while (head < q.length) {
+      const idx = q[head++];
+      if (vis[idx]) continue;
+      vis[idx] = 1;
+      const p = idx * 4;
+      const dist =
+        Math.abs(d[p] - br) + Math.abs(d[p + 1] - bg) + Math.abs(d[p + 2] - bb);
+      if (dist > 82) continue;
+      d[p + 3] = 0;
+      const x = idx % w,
+        y = (idx - x) / w;
+      if (x > 0 && !vis[idx - 1]) q.push(idx - 1);
+      if (x + 1 < w && !vis[idx + 1]) q.push(idx + 1);
+      if (y > 0 && !vis[idx - w]) q.push(idx - w);
+      if (y + 1 < h && !vis[idx + w]) q.push(idx + w);
+    }
+  }
+
+  // Find foreground vertical span & central character X via dense median
+  let minY = h,
+    maxY = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (d[(y * w + x) * 4 + 3] > 40) {
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  const chH = Math.max(1, maxY - minY);
+  const midXs = [];
+  for (let y = Math.round(minY + chH * 0.25); y <= Math.round(minY + chH * 0.72); y += 2) {
+    for (let x = 0; x < w; x += 2) {
+      if (d[(y * w + x) * 4 + 3] > 40) midXs.push(x);
+    }
+  }
+  midXs.sort((a, b) => a - b);
+  const cx = midXs.length ? midXs[Math.floor(midXs.length / 2)] : w / 2;
+  const maxHalfReach = chH * 0.34;
+  let removed = 0;
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      if (d[idx + 3] > 40 && Math.abs(x - cx) > maxHalfReach) {
+        d[idx + 3] = 0;
+        removed++;
+      }
+    }
+  }
+  propCtx.putImageData(imgData, 0, 0);
+  toast(
+    removed > 0
+      ? "Uzak yan çıkıntılar temizlendi; gerekirse fırçayla düzelt."
+      : "Belirgin uzak çıkıntı bulunmadı; el/sırt eşyasını fırçayla silebilirsin.",
+  );
+};
+$("cleanPropsBtn").onclick = async () => {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.src = $("preview").src;
+  await img.decode();
+  const scale = Math.min(1, 768 / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(64, Math.round(img.naturalWidth * scale));
+  const h = Math.max(64, Math.round(img.naturalHeight * scale));
+  propCanvas.width = w;
+  propCanvas.height = h;
+  propCtx.clearRect(0, 0, w, h);
+  propCtx.drawImage(img, 0, 0, w, h);
+  propOrigCanvas = document.createElement("canvas");
+  propOrigCanvas.width = w;
+  propOrigCanvas.height = h;
+  propOrigCanvas.getContext("2d").drawImage(img, 0, 0, w, h);
+  propUndoStack = [];
+  propTool = "erase";
+  $("toolErase").classList.add("on");
+  $("toolRestore").classList.remove("on");
+  $("propDialog").showModal();
+};
+$("propClose").onclick = $("propCancel").onclick = () =>
+  $("propDialog").close();
+$("propApply").onclick = () => {
+  const dataUrl = propCanvas.toDataURL("image/png");
+  cleanedImage = true;
+  typed = false;
+  const curName = $("name").value.trim() || "Karakter";
+  custom = { src: dataUrl, name: curName };
+  $("preview").src = dataUrl;
+  $("example").textContent = "Eşyası temizlenmiş (2D)";
+  $("propDialog").close();
+  toast("Temizlenmiş görsel uygulandı (3D üretimde kullanılacak)");
+  settings();
 };
 const view = $("view"),
   renderer = new T.WebGLRenderer({
@@ -577,7 +869,9 @@ $("snap").onclick = () => {
 };
 function resolveVariants(name) {
   const files = state.files || [];
-  const stem = name.replace(/-(Original|Base|Skeleton)\.glb$/i, "").replace(/\.glb$/i, "");
+  const stem = name
+    .replace(/-(Original|Base|Skeleton|Props)\.glb$/i, "")
+    .replace(/\.glb$/i, "");
   const inferred = {};
   if (files.includes(stem + "-Original.glb"))
     inferred.original = stem + "-Original.glb";
@@ -586,6 +880,7 @@ function resolveVariants(name) {
   if (files.includes(stem + ".glb")) inferred.rigged = stem + ".glb";
   if (files.includes(stem + "-Skeleton.glb"))
     inferred.skeleton = stem + "-Skeleton.glb";
+  if (files.includes(stem + "-Props.glb")) inferred.props = stem + "-Props.glb";
   const saved = variantGroups[name] || {};
   const merged = {
     original:
@@ -600,6 +895,10 @@ function resolveVariants(name) {
       saved.skeleton && files.includes(saved.skeleton)
         ? saved.skeleton
         : inferred.skeleton,
+    props:
+      saved.props && files.includes(saved.props)
+        ? saved.props
+        : inferred.props,
   };
   return merged;
 }
@@ -621,7 +920,8 @@ function updateVariantUI(name) {
   const hasSeparate =
     Boolean(group.original) +
       Boolean(group.rigged) +
-      Boolean(group.skeleton) >=
+      Boolean(group.skeleton) +
+      Boolean(group.props) >=
     2;
   const showBar = hasSeparate || currentHasBones || currentIsSkeletonOnly;
   $("variants").hidden = !showBar;
@@ -629,6 +929,7 @@ function updateVariantUI(name) {
     const btns = [...$("variants").querySelectorAll("button")];
     for (const b of btns) {
       const v = b.dataset.variant;
+      if (v === "props") b.hidden = !group.props;
       let enabled = Boolean(group[v]);
       if (v === "skeleton" && !enabled && currentHasBones) enabled = true;
       if (v === "rigged" && !enabled && currentHasBones && !currentIsSkeletonOnly)
@@ -636,6 +937,7 @@ function updateVariantUI(name) {
       b.disabled = !enabled;
       const active =
         (v === "original" && !bonesOnlyPreview && name === group.original) ||
+        (v === "props" && !bonesOnlyPreview && name === group.props) ||
         (v === "rigged" &&
           !bonesOnlyPreview &&
           !currentIsSkeletonOnly &&
@@ -648,7 +950,10 @@ function updateVariantUI(name) {
     }
   }
   const tag = $("variantTag");
-  if (currentIsSkeletonOnly || name.endsWith("-Skeleton.glb")) {
+  if (name.endsWith("-Props.glb")) {
+    tag.textContent = "Aktif çıktı · Ayrılmış El/Sırt Eşyaları (-Props.glb)";
+    tag.hidden = false;
+  } else if (currentIsSkeletonOnly || name.endsWith("-Skeleton.glb")) {
     tag.textContent = "Aktif çıktı · Sadece İskelet (ayrı GLB)";
     tag.hidden = false;
   } else if (name.endsWith("-Original.glb") || name.endsWith("-Base.glb")) {
@@ -668,6 +973,10 @@ $("variants").onclick = async (e) => {
   const v = e.target.dataset?.variant;
   if (!v) return;
   const group = resolveVariants(selected);
+  if (v === "props" && group.props && group.props !== selected) {
+    await load(group.props);
+    return;
+  }
   if (v === "skeleton") {
     if (group.skeleton && group.skeleton !== selected) {
       await load(group.skeleton);
@@ -1012,14 +1321,17 @@ $("make").onclick = async () => {
     engine,
     source: selected,
     image,
+    cleaned: cleanedImage,
     kind: $("kind").value,
     depth: +$("depth").value,
     edge: $("edge").value,
     mask: typed ? "alpha" : $("mask").value,
     mode: $("kind").value === "character" ? $("mode").value : "static",
+    propMode: $("kind").value === "character" ? $("propLock").value : "none",
     propLock: $("kind").value === "character" ? $("propLock").value : "none",
     budget: $("budget").value,
     name: $("name").value,
+    preset: $("quality").value,
     high: $("quality").value === "high",
   });
   await follow();

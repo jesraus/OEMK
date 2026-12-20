@@ -4,9 +4,17 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { cpus } from "node:os";
 import { projects, addProject, transfer } from "./export.mjs";
-import { rig, optimize, extractSkeleton, inspectGlb } from "./motion.mjs";
+import {
+  rig,
+  optimize,
+  extractSkeleton,
+  inspectGlb,
+  detachProps,
+} from "./motion.mjs";
 import { outline } from "./outline.mjs";
+import { prepareInputImage } from "./preprocess.mjs";
 process.chdir(dirname(fileURLToPath(import.meta.url)));
 const origin = "http://127.0.0.1:47639",
   token = randomBytes(28).toString("hex");
@@ -92,9 +100,16 @@ async function generate(data) {
     data.kind === "character" && charModes.includes(data.mode)
       ? data.mode
       : "static";
-  const propLock = ["left", "right"].includes(data.propLock)
-    ? data.propLock
+  const rawPropMode = data.propMode || data.propLock || "none";
+  const propMode = ["left", "right", "remove", "detach"].includes(rawPropMode)
+    ? rawPropMode
     : "none";
+  const propLock = ["left", "right"].includes(propMode) ? propMode : "none";
+  const preset = ["fast", "normal", "high"].includes(data.preset)
+    ? data.preset
+    : data.high
+      ? "high"
+      : "normal";
   const name =
     String(data.name || "Model")
       .normalize("NFKD")
@@ -106,63 +121,83 @@ async function generate(data) {
   const glb = join(dir, "base.glb"),
     light = join(dir, "game.glb"),
     out = join(dir, "ready.glb"),
-    skelOut = join(dir, "skeleton.glb");
+    skelOut = join(dir, "skeleton.glb"),
+    propsOut = join(dir, "props.glb");
   const fromImage = Boolean(data.image);
   if (fromImage) {
     const match = data.image.match(/^data:image\/(png|jpeg);base64,/);
     if (!match) throw Error("PNG veya JPEG dosyası seç.");
-    const img = join(dir, "input." + match[1]);
+    const rawImg = join(dir, "input." + match[1]);
     fs.writeFileSync(
-      img,
+      rawImg,
       Buffer.from(data.image.slice(match[0].length), "base64"),
     );
     if (engine === "outline") {
       job.stage = "Dış hatlar ve iç boşluklar işleniyor";
-      await outline(img, out, data);
+      await outline(rawImg, out, data);
       const file = id + ".glb";
       fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
       return { file };
     }
+    job.stage = "Görsel optimize ediliyor";
+    const prepImg = join(dir, "prepared.png");
+    const prep = await prepareInputImage(rawImg, prepImg, {
+      forcePreMatted: Boolean(data.cleaned),
+      maxSize: preset === "high" ? 1280 : preset === "fast" ? 768 : 1024,
+    });
+    const img = prep.path;
+    const threadCount = String(Math.max(2, cpus().length));
     if (engine === "gpu") {
       job.stage = "TRELLIS.2 · GPU hazırlanıyor";
+      const trellisArgs = [
+        img,
+        glb,
+        "--models",
+        resolve("engines/trellis-models"),
+        "--res",
+        "512",
+        "--require-gpu",
+        "--fa-fast",
+        "--threads",
+        threadCount,
+        "--steps",
+        preset === "fast" ? "8" : preset === "high" ? "16" : "12",
+        "--atlas",
+        preset === "high" ? "2048" : "1024",
+        "--tex-res",
+        "512",
+        "--webp",
+        "off",
+      ];
+      if (preset === "fast") trellisArgs.push("--box-uv");
       await run(
         resolve("engines/trellis/trellis-cli.exe"),
-        [
-          img,
-          glb,
-          "--models",
-          resolve("engines/trellis-models"),
-          "--res",
-          "512",
-          "--require-gpu",
-          "--steps",
-          "12",
-          "--atlas",
-          "1024",
-          "--tex-res",
-          "512",
-          "--webp",
-          "off",
-        ],
+        trellisArgs,
         dir,
         true,
       );
     } else {
-      job.stage = "TripoSR · İşlemci hazırlanıyor";
+      job.stage = "TripoSR · Hızlandırılmış üretim hazırlanıyor";
+      const modeladoArgs = [
+        "object",
+        img,
+        "-o",
+        glb,
+        "--provider",
+        data.accelerate ? "auto" : "cpu",
+        "--models",
+        resolve("engines/tripo"),
+        "--resolution",
+        preset === "fast" ? "192" : preset === "high" ? "384" : "256",
+        "--step",
+        preset === "high" ? "1" : "2",
+        "--smooth",
+        preset === "fast" ? "1" : "2",
+      ];
+      if (prep.preMatted) modeladoArgs.push("--keep-background");
       await run(
         resolve("engines/modelado/modelado-cli.exe"),
-        [
-          "object",
-          img,
-          "-o",
-          glb,
-          "--provider",
-          "cpu",
-          "--models",
-          resolve("engines/tripo"),
-          "--resolution",
-          data.high ? "384" : "256",
-        ],
+        modeladoArgs,
         dir,
         true,
       );
@@ -174,8 +209,43 @@ async function generate(data) {
     ? rawBudget
     : 24000;
 
-  // 1. Original unmodified GLB (skip optimize completely)
+  // 1. Original unmodified GLB (skip optimize; optional prop remove/detach if requested)
   if (mode === "original") {
+    if (propMode === "remove" || propMode === "detach") {
+      job.stage = "Orijinal modelden el/sırt eşyaları ayrılıyor";
+      const cleanOrig = join(dir, "clean-orig.glb");
+      const sp = await detachProps(
+        glb,
+        cleanOrig,
+        propMode === "detach" ? propsOut : null,
+      );
+      const origFile = id + "-Original.glb";
+      fs.copyFileSync(
+        cleanOrig,
+        join(assets, origFile),
+        fs.constants.COPYFILE_EXCL,
+      );
+      let propsFile;
+      if (sp.propsWritten && fs.existsSync(propsOut)) {
+        propsFile = id + "-Props.glb";
+        fs.copyFileSync(
+          propsOut,
+          join(assets, propsFile),
+          fs.constants.COPYFILE_EXCL,
+        );
+      }
+      return {
+        file: origFile,
+        variants: { original: origFile, props: propsFile },
+        info:
+          sp.propTriangles > 0
+            ? "El/sırt eşyası (" +
+              sp.propTriangles +
+              " üçgen) " +
+              (propsFile ? "ayrı -Props.glb olarak ayrıldı." : "çıkarıldı.")
+            : "Ayrılacak belirgin el/sırt eşyası bulunmadı; orijinal korundu.",
+      };
+    }
     job.stage = "Orijinal GLB değiştirilmeden kaydediliyor";
     const origFile = id + "-Original.glb";
     fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
@@ -245,7 +315,7 @@ async function generate(data) {
     };
   }
 
-  // 3. Both: Original unmodified + Adapted rig + Separate Skeleton-only GLB
+  // 3. Both: Original unmodified + Adapted rig + Separate Skeleton-only GLB (+ optional detached Props GLB)
   if (mode === "both") {
     const origFile = id + "-Original.glb";
     fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
@@ -268,10 +338,15 @@ async function generate(data) {
     }
     job.stage = "Oyun için sadeleştiriliyor";
     await optimize(glb, light, budget);
-    job.stage = "Uyarlanmış iskelet, beş hareket ve ayrı iskelet üretiliyor";
+    job.stage =
+      propMode === "remove" || propMode === "detach"
+        ? "El/sırt eşyaları ayrılıyor ve iskelet hazırlanıyor"
+        : "Uyarlanmış iskelet, beş hareket ve ayrı iskelet üretiliyor";
     const res = await rig(light, out, {
       propLock,
+      propMode,
       skeletonDst: skelOut,
+      propsDst: propMode === "detach" ? propsOut : null,
       keepOriginalOnUnreliable: false,
     });
     if (res.skipped) {
@@ -289,13 +364,35 @@ async function generate(data) {
       join(assets, skelFile),
       fs.constants.COPYFILE_EXCL,
     );
+    let propsFile;
+    if (res.propsWritten && fs.existsSync(propsOut)) {
+      propsFile = id + "-Props.glb";
+      fs.copyFileSync(
+        propsOut,
+        join(assets, propsFile),
+        fs.constants.COPYFILE_EXCL,
+      );
+    }
+    const info =
+      res.propTriangles > 0
+        ? "El/sırt eşyası (" +
+          res.propTriangles +
+          " üçgen) " +
+          (propsFile ? "ayrı -Props.glb olarak ayrıldı." : "çıkarıldı.")
+        : "";
     return {
       file: rigFile,
-      variants: { original: origFile, rigged: rigFile, skeleton: skelFile },
+      variants: {
+        original: origFile,
+        rigged: rigFile,
+        skeleton: skelFile,
+        props: propsFile,
+      },
+      info,
     };
   }
 
-  // 4. Adapted rig + 5 clips
+  // 4. Adapted rig + 5 clips (+ optional prop remove/detach)
   if (mode === "human") {
     if (alreadySkinned) {
       job.stage = "Mevcut iskeletli model korunuyor";
@@ -310,9 +407,14 @@ async function generate(data) {
     }
     job.stage = "Oyun için sadeleştiriliyor";
     await optimize(glb, light, budget);
-    job.stage = "İskelet ve beş hareket ekleniyor";
+    job.stage =
+      propMode === "remove" || propMode === "detach"
+        ? "El/sırt eşyaları ayrılıyor ve 5 hareket ekleniyor"
+        : "İskelet ve beş hareket ekleniyor";
     const res = await rig(light, out, {
       propLock,
+      propMode,
+      propsDst: propMode === "detach" ? propsOut : null,
       keepOriginalOnUnreliable: false,
     });
     const origFile = id + "-Original.glb";
@@ -326,13 +428,30 @@ async function generate(data) {
     }
     const rigFile = id + ".glb";
     fs.copyFileSync(out, join(assets, rigFile), fs.constants.COPYFILE_EXCL);
+    let propsFile;
+    if (res.propsWritten && fs.existsSync(propsOut)) {
+      propsFile = id + "-Props.glb";
+      fs.copyFileSync(
+        propsOut,
+        join(assets, propsFile),
+        fs.constants.COPYFILE_EXCL,
+      );
+    }
+    const info =
+      res.propTriangles > 0
+        ? "El/sırt eşyası (" +
+          res.propTriangles +
+          " üçgen) " +
+          (propsFile ? "ayrı -Props.glb olarak ayrıldı." : "çıkarıldı.")
+        : "";
     return {
       file: rigFile,
-      variants: { original: origFile, rigged: rigFile },
+      variants: { original: origFile, rigged: rigFile, props: propsFile },
+      info,
     };
   }
 
-  // 5. SkinTokens (preserved intact)
+  // 5. SkinTokens (preserved intact + --postprocess for cleaner weights)
   if (mode === "skin") {
     job.stage = "Oyun için sadeleştiriliyor";
     await optimize(glb, light, budget);
@@ -349,6 +468,7 @@ async function generate(data) {
       "runs/" + id + "/ready.glb",
       "--device",
       "cpu",
+      "--postprocess",
       "--beams",
       "1",
       "--max-tokens",
@@ -417,6 +537,20 @@ const server = createServer(async (req, res) => {
       }
       const data = JSON.parse(Buffer.concat(chunks).toString() || "{}");
       switch (route.slice(5)) {
+        case "about": {
+          const readDocText = (f) => {
+            const p = resolve("..", f);
+            return fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "";
+          };
+          return send({
+            name: "OEMK",
+            version: "1.2.0",
+            license: "MIT",
+            repo: "https://github.com/jesraus/OEMK",
+            installDoc: readDocText("KURULUM.md"),
+            sourcesDoc: readDocText("KAYNAKLAR.md"),
+          });
+        }
         case "theme":
           fs.writeFileSync("theme.txt", data.dark ? "dark" : "light");
           return send({ ok: true });

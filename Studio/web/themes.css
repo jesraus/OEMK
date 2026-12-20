@@ -49,6 +49,108 @@
   border-radius: 9px;
   margin-top: -6px;
 }
+#cleanPropsBtn {
+  text-align: left;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: #eafaf5;
+  border: 1px dashed #6bc5b3;
+}
+.prop-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.prop-bar button.on {
+  background: #047e6d;
+  color: #fff;
+  border-color: transparent;
+}
+.prop-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  margin: 0 4px;
+}
+.prop-canvas-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  max-height: 56vh;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background-image:
+    linear-gradient(45deg, #d7e4e8 25%, transparent 25%),
+    linear-gradient(-45deg, #d7e4e8 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #d7e4e8 75%),
+    linear-gradient(-45deg, transparent 75%, #d7e4e8 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+#propCanvas {
+  position: static;
+  inset: auto;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 48vh;
+  cursor: crosshair;
+  touch-action: none;
+  border-radius: 8px;
+}
+.prop-actions {
+  margin-top: 12px;
+}
+#propClose {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+}
+.about-tabs {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin: 10px 0 12px;
+}
+.about-tabs button {
+  flex: 1;
+  padding: 8px 10px;
+}
+.about-tabs button.on {
+  background: #047e6d;
+  color: #fff;
+  border-color: transparent;
+}
+.about-box {
+  max-height: 46vh;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f3fbfa;
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.os-badge {
+  display: inline-block;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #e3f9f2;
+  color: #03695b;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
 :is(#textControls, #flatSettings) .row label:first-child {
   flex: 3;
   text-align: left;
@@ -171,6 +273,34 @@ input[type="range"] {
 }
 .dark #variantTag {
   background: #102824;
+  color: #7ee8cc;
+}
+.dark #cleanPropsBtn {
+  background: #102824;
+  border-color: #2f7d70;
+  color: #7ee8cc;
+}
+.dark #propDialog .prop-bar button.on,
+.dark #dialog .about-tabs button.on {
+  background: #6ae9c5;
+  color: #13251c;
+  border-color: transparent;
+}
+.dark .prop-canvas-wrap {
+  background-image:
+    linear-gradient(45deg, #1d2830 25%, transparent 25%),
+    linear-gradient(-45deg, #1d2830 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1d2830 75%),
+    linear-gradient(-45deg, transparent 75%, #1d2830 75%);
+  background-color: #11181e;
+}
+.dark .about-box {
+  background: #141e24;
+  color: #e2f2f0;
+  border-color: #2c3a44;
+}
+.dark .os-badge {
+  background: #102e28;
   color: #7ee8cc;
 }
 .dark #play {

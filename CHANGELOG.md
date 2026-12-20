@@ -1,5 +1,19 @@
 # Sürüm notları
 
+## v1.2.0 · 21 Aralık 2026
+
+- **2D ve 3D el/sırt eşyası çıkarma ve ayırma**:
+  - Karakter görseli yüklendiğinde üretimden önce **Görselden el/sırt eşyası çıkar (2D)** penceresiyle fırça silgisi, geri getirme, geri alma ve tek tıkla otomatik yan çıkıntı temizleme eklendi.
+  - 3D aşamada **Eşya işleme (El / Sırt)** menüsüne `El/sırt eşyasını çıkar (temiz karakter)` ve `El/sırt eşyasını ayır (ayrı -Props.glb)` seçenekleri ile önizlemede **Eşyalar** sekmesi eklendi.
+- **Motor ve hız iyileştirmeleri**:
+  - `Studio/preprocess.mjs`: Şeffaf görsellerde boş kenar kırpma + kare ortalama ve büyük görsel ön ölçekleme.
+  - TripoSR/Modelado ve TRELLIS.2 CUDA için **Hızlı / Dengeli / Yüksek** profilleri (`192/256/384`, `--keep-background`, `--fa-fast`, `--steps 8 --box-uv`, çok çekirdekli `--threads`).
+  - SkinTokens için `--postprocess` ağırlık temizleme ve `skin-build.sh` içinde `-O3 -march=native` + tüm çekirdekler (`nproc`).
+  - `Studio/motion.mjs` içinde sıfır bellek ayırmalı hızlı skaler ağırlıklandırma döngüsü.
+- **OEMK açılış ekranı ve tam açık kaynak belgelendirmesi**:
+  - `OEMK.exe` açılış ekranı büyük **OEMK** başlığı ve açık kaynak alt başlığıyla yenilendi.
+  - Kök dizine [LICENSE](LICENSE) (MIT), [KURULUM.md](KURULUM.md) ve [KAYNAKLAR.md](KAYNAKLAR.md) eklendi; uygulama üst çubuğuna **ⓘ Açık Kaynak** (kurulum, esinlenilen kaynaklar ve iyileştirmeler) penceresi eklendi.
+
 ## v1.1.0 · 21 Aralık 2026
 
 - **Çoklu nesne kategorileri**: Genel nesne, ev ve yapı, ekipman, aksesuar, logo ve amblem, harf ve yazı ile karakter ve canlı modları eklendi. Sabit nesnelerde iskelet varsayılan olarak kapalıdır.

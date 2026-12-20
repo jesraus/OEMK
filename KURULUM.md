@@ -1,0 +1,58 @@
+# OEMK · Kurulum Kılavuzu
+
+OEMK **tamamen açık kaynaklıdır (MIT Lisansı)** ve kurulumdan sonra hiçbir ücretli bulut hizmeti olmadan yerel bilgisayarında çevrimdışı çalışır.
+
+## 1. Gereksinimler
+
+- **İşletim sistemi**: Windows 10/11 x64
+- **PowerShell 7 (`pwsh`)**, **Node.js 24+ (npm dahil)**, **Git** ve güncel **Microsoft Edge**
+- **Blender çıktısı için** (isteğe bağlı): Blender 5.2 (`C:\Program Files\Blender Foundation\Blender 5.2\blender.exe`)
+- **Disk alanı**:
+  - Sadece CPU (TripoSR + logo/yazı + 19 kemikli OEMK iskeleti): ~3 GB
+  - Tüm motorlar (TRELLIS.2 GPU + SkinTokens dahil): en az 30 GB boş alan (ağırlıklar yaklaşık 19,6 GB)
+
+## 2. Hızlı Kurulum (Önerilen)
+
+1. [GitHub Releases](https://github.com/jesraus/OEMK/releases/latest) sayfasından `OEMK-Windows.zip` dosyasını indir.
+2. Arşivi boşluksuz ve kısa bir klasöre çıkar (örneğin `C:\OEMK`).
+3. Klasörde PowerShell 7 aç ve ihtiyacına göre aşağıdaki tek komutu çalıştır:
+
+| Kurulum profili | Komut |
+|---|---|
+| **CPU sürümü** (TripoSR + Logo/Yazı + OEMK 19 kemikli iskelet & eşya ayırma) | `pwsh -File ./Kur.ps1 -SkipGPU -SkipSkin` |
+| **CPU + NVIDIA GPU** (TRELLIS.2 CUDA dahil) | `pwsh -File ./Kur.ps1 -SkipSkin` |
+| **CPU + SkinTokens** (WSL Ubuntu üzerinde deneysel otomatik iskelet) | `pwsh -File ./Kur.ps1 -SkipGPU` |
+| **Tam kurulum** (Tüm motorlar) | `pwsh -File ./Kur.ps1` |
+
+4. Kurulum tamamlandığında `OEMK.exe` dosyasına çift tıkla. Uygulama **OEMK** açılış ekranıyla başlar ve yerel arayüzü (`http://127.0.0.1:47639`) açar.
+
+## 3. GPU (TRELLIS.2) ve SkinTokens Ek Adımları
+
+- **TRELLIS.2 GPU**: CUDA 13 uyumlu güncel NVIDIA sürücüsü ve en az 8 GB VRAM önerilir.
+- **SkinTokens (WSL)**: Kurulumdan önce `Ubuntu` adlı WSL dağıtımında derleme araçlarını kur:
+
+```sh
+sudo apt-get update
+sudo apt-get install cmake ninja-build g++ git nlohmann-json3-dev
+```
+
+`Studio/skin-build.sh` betiği tüm işlemci çekirdeklerini (`nproc`) ve `-O3 -march=native` optimizasyonunu kullanarak `skintokens-cli` ikilisini yerel donanımına göre derler.
+
+## 4. Kaynaktan Çalıştırma ve Test (Model İndirmeden)
+
+Sadece arayüzü, örnek arşivi, logo/yazı motorunu, 2D/3D eşya ayırmayı ve testleri denemek için:
+
+```powershell
+git clone https://github.com/jesraus/OEMK.git
+cd OEMK\Studio
+npm ci --ignore-scripts
+npm test
+npm start
+```
+
+Ardından tarayıcıdan `http://127.0.0.1:47639` adresini aç. Başlatıcıyı (`OEMK.exe`) yeniden derlemek için `Studio` klasöründe `pwsh -File ./build.ps1` çalıştır.
+
+## 5. Gizlilik ve Çevrimdışı Kullanım
+
+- `Kur.ps1` yalnızca açık kaynaklı çalışma zamanlarını ve SHA-256 doğrulamalı model ağırlıklarını indirir.
+- Kurulumdan sonra üretim tamamen yerel çalışır; görsellerin, karakterlerin ve oyun klasörlerin hiçbir sunucuya gönderilmez.
