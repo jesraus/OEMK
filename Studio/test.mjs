@@ -8,7 +8,7 @@ import { Vector3, Quaternion, Matrix4 } from "three";
 import sharp from "sharp";
 import { outline } from "./outline.mjs";
 import { rig, extractSkeleton, detachProps } from "./motion.mjs";
-import { prepareInputImage } from "./preprocess.mjs";
+import { prepareInputImage, enhanceGlbTextures } from "./preprocess.mjs";
 
 const io = new NodeIO();
 
@@ -574,4 +574,14 @@ test("Görsel ön-işleme • şeffaf boş kenarları kırpar ve kare ortalar", 
   assert.equal(info.preMatted, true);
   assert.equal(info.width, info.height);
   assert.ok(info.width >= 256 && info.width <= 512);
+});
+
+test("PBR doku keskinleştirme • baseColor keskinleşir ve otomatik normal haritası eklenir", async () => {
+  const doc = await io.readBinary(new Uint8Array(await readFile("assets/Ev.glb")));
+  assert.equal(doc.getRoot().listMaterials()[0].getNormalTexture(), null);
+  const res = await enhanceGlbTextures(doc);
+  assert.equal(res.enhancedCount, 1);
+  assert.equal(res.normalsAdded, 1);
+  const nTex = doc.getRoot().listMaterials()[0].getNormalTexture();
+  assert.ok(nTex && nTex.getImage().byteLength > 1000);
 });

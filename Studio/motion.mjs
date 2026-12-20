@@ -10,6 +10,7 @@ import {
 import { MeshoptSimplifier } from "meshoptimizer";
 import { Vector3, Quaternion, Euler, Matrix4 } from "three";
 import { readFile, copyFile } from "node:fs/promises";
+import { enhanceGlbTextures } from "./preprocess.mjs";
 
 export const io = new NodeIO().setLogger({
   warn() {},
@@ -137,7 +138,7 @@ export async function inspectGlb(src) {
   };
 }
 
-export async function optimize(src, dst, budget) {
+export async function optimize(src, dst, budget, opts = {}) {
   const doc = await readDoc(src);
   const root = doc.getRoot();
   if (root.listSkins().length || root.listAnimations().length)
@@ -197,6 +198,9 @@ export async function optimize(src, dst, budget) {
       prune(),
     ];
     await doc.transform(...ops);
+  }
+  if (hasUV && opts.enhanceTextures !== false && root.listTextures().length) {
+    await enhanceGlbTextures(doc);
   }
   await io.write(dst, doc);
 }

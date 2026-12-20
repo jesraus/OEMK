@@ -291,6 +291,8 @@ async function generate(data) {
         dir,
         true,
       );
+      // Clean up huge temporary .ply point cloud generated alongside base.glb to save disk space
+      fs.rmSync(join(dir, "base.ply"), { force: true });
     } else {
       job.stage = "TripoSR · İşlemci hazırlanıyor";
       const modeladoArgs = [
@@ -699,7 +701,7 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.4.0",
+            version: "1.4.1",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),

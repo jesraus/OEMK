@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## v1.4.1 · 21 Aralık 2026
+
+- **Otomatik PBR Doku Keskinleştirme & Tangent-Space Normal Map (`preprocess.mjs` + `motion.mjs`)**: Üretilen dokulu modellerin `baseColorTexture` PNG atlasına kenar koruyucu keskinleştirme uygulanır ve eksik olan PBR `normalTexture` otomatik sentezlenerek yüzey detayları (zırh çizgileri, kumaş kıvrımları, taş/ahşap dokusu) belirginleştirilir.
+- **Küçük Görsellerde Otomatik Netleştirme**: 720 px altındaki düşük çözünürlüklü girdiler TRELLIS.2/TripoSR öncesi Lanczos3 ile 1024 px’e yükseltilip hafifçe keskinleştirilir.
+- **Kod ve Disk Temizliği**: TRELLIS.2 üretimi sonrası `runs/` içinde kalan 70–150 MB’lık geçici `base.ply` dosyaları otomatik temizlenir; arayüzdeki eski `5 hareket` / `1.2` metinleri `10 hareket` / `1.4.1` olarak tutarlı hâle getirildi.
+
 ## v1.4.0 · 21 Aralık 2026
 
 - **TRELLIS.2 1024 Geometri + 2K/4K PBR Netlik Profili**: Diskte kurulu `shape_flow_1024.gguf` ve `tex_flow_1024.gguf` (4× daha yüksek DINOv3@1024 görsel çözümleme) etkinleştirildi. GPU kurulu bilgisayarlarda **TRELLIS.2 · GPU PBR** varsayılan motor olarak seçilir; 4 kademe profil eklendi (**Hızlı 512/1K**, **Dengeli 512/2K**, **Yüksek 1024/2K**, **Ultra 1024 + 4K PBR**).

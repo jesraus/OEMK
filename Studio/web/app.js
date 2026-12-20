@@ -52,7 +52,7 @@ $("about").onclick = async () => {
     sourcesDoc: "",
   }));
   dialog(
-    "OEMK " + (info.version || "1.2.0") + " · Tamamen Açık Kaynak",
+    "OEMK " + (info.version || "1.4.1") + " · Tamamen Açık Kaynak",
     "OEMK (MIT Lisansı) ücretsiz, çevrimdışı çalışan ve tamamen açık kaynaklı yerel 3D üretim atölyesidir.",
     "",
     true,
@@ -78,12 +78,12 @@ $("about").onclick = async () => {
         "",
         "Hiçbir ücretli bulut API, abonelik veya telemetri kullanmaz. Görsellerin ve 3D modellerin yalnızca kendi bilgisayarında işlenir.",
         "",
-        "OEMK 1.2 hız ve kalite iyileştirmeleri:",
-        "• Akıllı görsel ön-işleme (preprocess.mjs): Şeffaf görsellerde boş kenarları kırpar, özneyi ortalar ve fazla büyük görselleri hızlı ölçekler.",
-        "• TripoSR / Modelado hız profilleri: Hızlı (192), Dengeli (256), Yüksek (384 --step 1) ve şeffaf görselde otomatik --keep-background.",
-        "• TRELLIS.2 CUDA optimizasyonları: --fa-fast (F16 FlashAttention), çok çekirdekli --threads, Hızlı modda --steps 8 + --box-uv (~%40 daha hızlı).",
-        "• SkinTokens CPU optimizasyonları: --postprocess ağırlık temizleme ve derlemede -O3 -march=native + tüm çekirdekler.",
-        "• Sıfır bellek ayırmalı iskelet ağırlıklandırma (motion.mjs) + 2D/3D el ve sırt eşyası ayırma (-Props.glb).",
+        "OEMK 1.4 netlik, hız ve oyun iyileştirmeleri:",
+        "• TRELLIS.2 1024 + 2K/4K PBR: DINOv3@1024 ile 4× yüksek görsel çözümleme, BF16/F32 hassasiyet ve 4 kademe profil.",
+        "• PBR Doku Keskinleştirme & Otomatik Normal Map (preprocess.mjs): Üretilen dokulara kenar koruyucu keskinleştirme ve otomatik tangent-space normal haritası eklenir.",
+        "• UV Dikişi Korumalı Sadeleştirme (motion.mjs): lockBorder: true ve 64K/120K bütçelerle doku sınırları bozulmaz.",
+        "• Canlı WASD Deneme Sahnesi (arena.js): Sabit Hasar Botu, Zıplama Engeli, 2 kademeli Platform ve Çömelme Kapısı (yalnızca karakterlerde).",
+        "• 10 Oyun Animasyonu + 2D Sihirli Değnek & 3D Delik Kapatmalı Eşya Ayırma (-Props.glb + Three.js attachProp).",
       ].join("\n"),
     ],
     [
@@ -266,8 +266,8 @@ function compare() {
       "cpu",
       state.cpu,
     ],
-    ["TRELLIS.2", "GPU ve RAM", "512 · 1K", "PBR kaplama", "gpu", state.gpu],
-    ["OEMK İnsansı", "İşlemci · hafif", "19 kemik", "5 hareket", "human", true],
+    ["TRELLIS.2", "GPU ve RAM", "1024 · 2K/4K", "PBR + Normal", "gpu", state.gpu],
+    ["OEMK İnsansı", "İşlemci · hafif", "19 kemik", "10 hareket", "human", true],
     [
       "SkinTokens",
       "İşlemci ve RAM",
@@ -405,11 +405,11 @@ function settings() {
   $("propLockLabel").hidden =
     !isChar || !["both", "human", "skeleton", "original"].includes(m);
   const charDescriptions = {
-    both: "Orijinal ham GLB, uyarlanmış 5 hareketli rig ve ayrı iskelet GLB birlikte üretilir; eşya ayırma seçilirse -Props.glb de çıkarılır.",
+    both: "Orijinal ham GLB, uyarlanmış 10 hareketli rig ve ayrı iskelet GLB birlikte üretilir; eşya ayırma seçilirse -Props.glb de çıkarılır.",
     human:
-      "Gövde ekseni ve eklemler ayrı hesaplanır; poz açısı telafisiyle 5 hareket eklenir. El/sırt eşyalarını kilitleyebilir, çıkarabilir veya ayırabilirsin.",
+      "Gövde ekseni ve eklemler ayrı hesaplanır; poz açısı telafisiyle 10 hareket eklenir. El/sırt eşyalarını kilitleyebilir, çıkarabilir veya ayırabilirsin.",
     skeleton:
-      "Gerçek kemik hiyerarşisi ve 5 hareket ayrı GLB olarak çıkarılır. Mevcut iskeletli GLB’de orijinal rig ve animasyonlar korunur.",
+      "Gerçek kemik hiyerarşisi ve 10 hareket ayrı GLB olarak çıkarılır. Mevcut iskeletli GLB’de orijinal rig ve animasyonlar korunur.",
     original:
       "Model sadeleştirme ve rig uygulanmadan ham orijinal GLB olarak kaydedilir; dilersen el/sırt eşyaları ayrılabilir.",
     skin: "Deneysel otomatik iskelet (--postprocess açık). Hazır hareket yok, UV dokuları kaybolabilir.",
