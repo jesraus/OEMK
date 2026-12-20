@@ -32,16 +32,16 @@ Logo motoru CPU üzerinde maskeden dış hatları çıkarır ve bu hatlara hacim
 
 Windows x64 üzerinde PowerShell 7, Node.js 24 ve npm, Git ve güncel Edge kullan. Blender çıktısı için kurulu herhangi bir güncel Blender sürümü (otomatik algılanır) gerekir. Tam kurulum için en az 30 GB boş alan önerilir. Model dosyaları GitHub paketinin dışında tutulur ve kurulumda kendi kaynaklarından indirilir. Tam model seti yaklaşık 19,6 GB’tır.
 
-1. [En yeni sürümden](https://github.com/jesraus/OEMK/releases/latest) `OEMK-Windows.zip` dosyasını indir ve tamamını örneğin `C:\OEMK` içine çıkar.
-2. `Kur.ps1` dosyasının bulunduğu klasörde bir terminal aç. Aşağıdaki seçeneklerden birini çalıştır.
-3. Kurulum bitince `OEMK.exe` dosyasına çift tıkla. Başlatıcıyı yanındaki `Studio` klasörüyle birlikte tut. Başlatıcı imzasızdır. Kaynakları [launcher.cs](Studio/launcher.cs) ve [build.ps1](Studio/build.ps1) içindedir.
+1. [En yeni sürümden](https://github.com/jesraus/OEMK/releases/latest) `OEMK-Windows.zip` dosyasını indir ve tamamını bir klasöre (örneğin `C:\OEMK`) çıkar.
+2. **Tek tıkla kurulum**: Klasördeki **`Kurulum.bat`** dosyasına çift tıkla ve menüden istediğin profili seç (PowerShell 7 veya terminal komutu gerekmez). İstersen doğrudan **`OEMK.exe`** dosyasına da çift tıklayabilirsin; `Studio\node_modules` eksikse ilk açılışta paketleri otomatik kurup yerel sunucuyu açar.
+3. Terminalden kurmak istersen `Kur.ps1` dosyasının bulunduğu klasörde aşağıdaki seçeneklerden birini çalıştırabilirsin. Başlatıcıyı (`OEMK.exe`) yanındaki `Studio` klasörüyle birlikte tut. Kaynakları [launcher.cs](Studio/launcher.cs) ve [build.ps1](Studio/build.ps1) içindedir.
 
-| Kurulum | PowerShell komutu |
+| Kurulum | Komut |
 |---|---|
-| İşlemci, logo, yazı ve insansı hareketleri | `pwsh -File ./Kur.ps1 -SkipGPU -SkipSkin` |
-| İşlemci ve NVIDIA GPU | `pwsh -File ./Kur.ps1 -SkipSkin` |
-| İşlemci ve SkinTokens | `pwsh -File ./Kur.ps1 -SkipGPU` |
-| Tüm motorlar | `pwsh -File ./Kur.ps1` |
+| Sadece arayüz ve yerel paketler (30 sn) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1 -UiOnly` |
+| İşlemci, logo, yazı ve insansı hareketleri | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1 -SkipGPU -SkipSkin` |
+| İşlemci ve NVIDIA GPU (TRELLIS.2 1024) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1 -SkipSkin` |
+| Tüm motorlar | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1` |
 
 TRELLIS.2 için CUDA 13 uyumlu NVIDIA sürücüsü gerekir. SkinTokens için WSL üzerinde adı `Ubuntu` olan bir dağıtım, C++23, CMake 3.25+, Ninja ve Git gerekir. Ubuntu 26.04 ile GCC 15 üzerinde sınandı. SkinTokens kurulacaksa önce Ubuntu terminalinde çalıştır.
 

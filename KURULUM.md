@@ -14,15 +14,17 @@ OEMK **tamamen açık kaynaklıdır (MIT Lisansı)** ve kurulumdan sonra hiçbir
 ## 2. Hızlı Kurulum (Önerilen)
 
 1. [GitHub Releases](https://github.com/jesraus/OEMK/releases/latest) sayfasından `OEMK-Windows.zip` dosyasını indir.
-2. Arşivi boşluksuz ve kısa bir klasöre çıkar (örneğin `C:\OEMK`).
-3. Klasörde PowerShell 7 aç ve ihtiyacına göre aşağıdaki tek komutu çalıştır:
+2. Arşivi kısa bir klasöre çıkar (örneğin `C:\OEMK`).
+3. **Tek tıkla kurulum**: Klasördeki **`Kurulum.bat`** dosyasına çift tıkla ve menüden profil seç (PowerShell 7 veya komut satırı gerekmez).
+   - İstersen doğrudan **`OEMK.exe`** dosyasına da çift tıklayabilirsin: `Studio\node_modules` eksikse ilk açılışta paketleri otomatik kurar ve yerel sunucuyu başlatır.
+4. Terminalden kurmak isteyenler için:
 
 | Kurulum profili | Komut |
 |---|---|
-| **CPU sürümü** (TripoSR + Logo/Yazı + OEMK 19 kemikli iskelet & eşya ayırma) | `pwsh -File ./Kur.ps1 -SkipGPU -SkipSkin` |
-| **CPU + NVIDIA GPU** (TRELLIS.2 CUDA dahil) | `pwsh -File ./Kur.ps1 -SkipSkin` |
-| **CPU + SkinTokens** (WSL Ubuntu üzerinde deneysel otomatik iskelet) | `pwsh -File ./Kur.ps1 -SkipGPU` |
-| **Tam kurulum** (Tüm motorlar) | `pwsh -File ./Kur.ps1` |
+| **Sadece arayüz & paketler** (30 sn, ~80 MB) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1 -UiOnly` |
+| **CPU sürümü** (TripoSR + Logo/Yazı + OEMK 19 kemikli iskelet & eşya ayırma) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1 -SkipGPU -SkipSkin` |
+| **CPU + NVIDIA GPU** (TRELLIS.2 1024 CUDA dahil) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1 -SkipSkin` |
+| **Tam kurulum** (Tüm motorlar + SkinTokens WSL) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1` |
 
 4. Kurulum tamamlandığında `OEMK.exe` dosyasına çift tıkla. Uygulama **OEMK** açılış ekranıyla başlar ve yerel arayüzü (`http://127.0.0.1:47639`) açar.
 

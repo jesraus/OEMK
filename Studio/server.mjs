@@ -64,6 +64,7 @@ const PROTECTED_ASSETS = new Set([
   "Yazi.glb",
 ]);
 const runDir = resolve("runs");
+fs.mkdirSync(assets, { recursive: true });
 fs.mkdirSync(runDir, { recursive: true });
 fs.mkdirSync("Deneme", { recursive: true });
 const active = () =>
@@ -722,7 +723,7 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.5.0",
+            version: "1.5.1",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),
@@ -1012,6 +1013,14 @@ const server = createServer(async (req, res) => {
   } catch (e) {
     send({ error: e.message }, 400);
   }
+});
+server.on("error", (err) => {
+  console.error(
+    err.code === "EADDRINUSE"
+      ? `Port ${port} başka bir program tarafından kullanılıyor.`
+      : err.message,
+  );
+  process.exit(1);
 });
 server.listen(port, "127.0.0.1");
 setInterval(() => {

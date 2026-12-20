@@ -1,5 +1,13 @@
 # Sürüm notları
 
+## v1.5.1 · 21 Aralık 2026
+
+- **İlk Kurulum & "Yerel Sunucu Açılamadı" Kalıcı Düzeltmesi (`launcher.cs`, `Kurulum.bat`, `Kur.ps1`, `server.mjs`)**:
+  - `OEMK.exe` artık `Studio\node_modules` eksikse ilk açılışta paketleri **otomatik kurup** sunucuyu başlatır (`OEMK-Windows.zip` çıkarıp doğrudan çift tıklamak yeterli).
+  - `node.exe` bulunamadığında `C:\Program Files\nodejs`, `%LOCALAPPDATA%\Programs\nodejs` ve `PATH` yollarını otomatik tarar; Node.js hiç kurulu değilse indirme sayfasını (`nodejs.org`) açmayı önerir.
+  - Başlatıcı artık `server.mjs` hata çıktısını yakalayıp açılış ekranını kapatarak gerçek hata sebebini gösterir ve `Studio\server-error.log` dosyasına yazar; yavaş disklerde başlangıç bekleme süresi 20 sn’ye çıkarıldı.
+  - Komut satırı veya PowerShell 7 bilmeyenler için çift tıklanabilir **`Kurulum.bat`** kurulum sihirbazı eklendi; `Kur.ps1` Windows PowerShell 5.1 ve 7 ile tam uyumlu hâle getirildi (`-UiOnly` seçeneği eklendi).
+
 ## v1.5.0 · 21 Aralık 2026
 
 - **Yerel BiRefNet AI Arka Plan Silme (`✨ AI Arka Plan Sil` + `/api/bgremove`)**: 3D üretime geçmeden önce yerel GPU `birefnet.gguf` (1024-cascade) ile arka planı anında temizleyip sonucu önizlemede görme ve gerekirse 2D temizleyiciyle düzeltme.

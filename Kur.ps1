@@ -1,9 +1,20 @@
-﻿# OEMK 1.5.0 · Tamamen Açık Kaynak Yerel 3D Atölye Kurulum Betiği (Windows x64 / PowerShell 7)
+﻿# OEMK 1.5.1 · Tamamen Açık Kaynak Yerel 3D Atölye Kurulum Betiği (Windows x64 / PowerShell 5.1 & 7)
 # Kaynak ve lisans: https://github.com/jesraus/OEMK (MIT)
-param([switch]$SkipGPU,[switch]$SkipSkin)
+param([switch]$SkipGPU,[switch]$SkipSkin,[switch]$UiOnly)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Join-Path $PSScriptRoot 'Studio')
-Write-Host '=== OEMK 1.5.0 · Açık Kaynak Yerel 3D Atölye Kurulumu ===' -ForegroundColor Cyan
+Write-Host '=== OEMK 1.5.1 · Açık Kaynak Yerel 3D Atölye Kurulumu ===' -ForegroundColor Cyan
+
+$nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
+if(!$nodeCmd){
+ foreach($cand in "$env:ProgramFiles\nodejs\node.exe","${env:ProgramFiles(x86)}\nodejs\node.exe","$env:LOCALAPPDATA\Programs\nodejs\node.exe"){
+  if(Test-Path -LiteralPath $cand){$env:Path=(Split-Path $cand)+";"+$env:Path;$nodeCmd=Get-Command node.exe -ErrorAction SilentlyContinue;break}
+ }
+}
+if(!$nodeCmd){throw 'Node.js bulunamadı. Lütfen https://nodejs.org adresinden Node.js 20+ LTS kurup yeniden dene.'}
+$nodeVer=(& $nodeCmd.Source -v).Trim()
+Write-Host "Node.js algılandı: $nodeVer ($($nodeCmd.Source))" -ForegroundColor DarkCyan
+
 function Confirm-Result { if($LASTEXITCODE -ne 0){throw "İşlem başarısız. Çıkış kodu $LASTEXITCODE"} }
 function Get-OemkFile([string]$url,[string]$file,[string]$hash){
  if((Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file).Hash -eq $hash){return}
@@ -14,6 +25,7 @@ function Get-OemkFile([string]$url,[string]$file,[string]$hash){
  Move-Item -LiteralPath "$file.part" -Destination $file -Force
 }
 function Get-Source([string]$folder,[string]$repo,[string]$commit){
+ if(!(Get-Command git.exe -ErrorAction SilentlyContinue)){throw 'Git bulunamadı. Lütfen https://git-scm.com adresinden Git kurup yeniden dene.'}
  if(!(Test-Path "engines/$folder")){
   Write-Host "Açık kaynak depo çekiliyor: $repo"
   git clone --filter=blob:none --no-checkout "https://github.com/$repo.git" "engines/$folder"
@@ -26,9 +38,20 @@ foreach($dir in 'engines','engines/skin','engines/trellis-models','assets'){New-
 Write-Host '[1/5] Node.js paketleri kuruluyor...'
 npm.cmd ci --ignore-scripts --no-fund --no-audit
 Confirm-Result
-Copy-Item (Get-Command node.exe).Source engines/node.exe -Force
+Copy-Item $nodeCmd.Source engines/node.exe -Force
+if($UiOnly){
+ Write-Host 'Arayüz ve yerel paketler hazırlandı (-UiOnly).' -ForegroundColor Green
+ Write-Host '[5/5] OEMK.exe kontrol ediliyor...'
+ if(!(Test-Path '..\OEMK.exe')){ & ./build.ps1 }
+ Write-Host 'OEMK 1.5.1 hazır. OEMK.exe ile başlatabilirsin.' -ForegroundColor Green
+ exit 0
+}
 Write-Host '[2/5] Blender Rigger eklentisi ve TripoSR (Modelado) hazırlanıyor...'
-Get-Source 'Rigger' 'asu37/Rigger' 'c8f1d1b9a8729582c61fa0ffa9a658ec4f4f6e77'
+if(Get-Command git.exe -ErrorAction SilentlyContinue){
+ Get-Source 'Rigger' 'asu37/Rigger' 'c8f1d1b9a8729582c61fa0ffa9a658ec4f4f6e77'
+} else {
+ Write-Host 'Git bulunamadı, Blender Rigger eklentisi atlandı (Blender yine çalışır).' -ForegroundColor Yellow
+}
 if(!(Test-Path engines/modelado/modelado-cli.exe)){
  Get-OemkFile 'https://github.com/alegauss/modelado/releases/download/v0.3.0/Modelado-Setup-0.3.0.exe' 'engines/ModeladoSetup.exe' '075924c84a7cbcc7ec45f5d9543754765684d94a8658532f8926bebf735342bc'
  $p=Start-Process engines/ModeladoSetup.exe -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="'+$PSScriptRoot+'\Studio\engines\modelado"') -WindowStyle Hidden -Wait -PassThru
@@ -63,4 +86,4 @@ if(!$SkipSkin){
 }
 Write-Host '[5/5] OEMK.exe derleniyor...'
 & ./build.ps1
-Write-Host 'OEMK 1.5.0 hazır. OEMK.exe ile başlat. (Ayrıntılar: KURULUM.md ve KAYNAKLAR.md)' -ForegroundColor Green
+Write-Host 'OEMK 1.5.1 hazır. OEMK.exe ile başlat. (Ayrıntılar: KURULUM.md ve KAYNAKLAR.md)' -ForegroundColor Green
