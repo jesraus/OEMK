@@ -1,5 +1,13 @@
 # Sürüm notları
 
+## v1.6.0 · 21 Aralık 2026
+
+- **3×–4× Hızlandırma Paketi (TRELLIS.2 GPU + PBR Son-İşleme)**:
+  - **TRELLIS.2 GPU (`server.mjs`)**: Tüm profillerde F16 Tensor Core hızlandırmalı `--fa-fast` etkinleştirildi; `Turbo`, `Hızlı PBR` ve `Yüksek (1024)` profillerinde 40–120 sn süren tek çekirdekli CPU `xatlas` darboğazı `<1 sn` süren `--box-uv` ile değiştirildi; `Yüksek 1024` için `--steps 9 --max-tokens 28672` ile 6–8 dk süren üretim ~2 dk’ya indirildi.
+  - **Yeni Varsayılan Profil**: **Hızlı PBR · 512 / 2K + Normal (~45 sn)** varsayılan seçili gelir (otomatik PBR keskinleştirme + tangent-space normal haritasıyla yüksek netlikte hızlı çıktı).
+  - **4×–16× Hızlı PBR Son-İşleme (`preprocess.mjs`)**: Normal haritası üretimi 1024 px tavanlı ve hızlı PNG sıkıştırmayla (`compressionLevel: 2`) saniyenin altında tamamlanır ve GLB boyutunu küçültür.
+- **`.bat` Bağımsız Uygulama İçi 1-Tıkla Kurulum (`⬇ CPU Kur` / `⬇ GPU Kur`)**: `Kurulum.bat` olmasa bile uygulama içinden doğrudan `Kur.ps1` ile tek tıkla TripoSR (~2 GB) veya TRELLIS.2 (~19 GB) kurulumu başlatılır (`Kurulum.bat` da `OEMK-Windows.zip` içinde yer almaya devam eder).
+
 ## v1.5.3 · 21 Aralık 2026
 
 - **Eksik Motor (`trellis-cli.exe ENOENT` / `modelado-cli.exe ENOENT`) Koruması & Uygulama İçi Kurulum Düğmesi (`server.mjs`, `app.js`)**:

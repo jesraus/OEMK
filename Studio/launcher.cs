@@ -9,7 +9,7 @@ using System.Reflection;
 using System.Drawing;
 [assembly: AssemblyTitle("OEMK")]
 [assembly: AssemblyProduct("OEMK")]
-[assembly: AssemblyVersion("1.5.3.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
 class App {
  const int Port=47639;
  const string Url="http://127.0.0.1:47639/";

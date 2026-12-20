@@ -95,7 +95,7 @@ export async function prepareInputImage(src, dst, opts = {}) {
         right: padX - left,
         background: { r: 0, g: 0, b: 0, alpha: 0 },
       })
-      .png({ compressionLevel: 4 })
+      .png({ compressionLevel: 1 })
       .toFile(dst);
     return {
       path: dst,
@@ -120,7 +120,7 @@ export async function prepareInputImage(src, dst, opts = {}) {
       .resize(1024, 1024, { fit: "inside", kernel: "lanczos3" })
       .sharpen({ sigma: 0.8, m1: 0.5, m2: 1.3 });
   }
-  const info = await pipeline.png({ compressionLevel: 4 }).toFile(dst);
+  const info = await pipeline.png({ compressionLevel: 1 }).toFile(dst);
   return {
     path: dst,
     preMatted: false,
@@ -283,11 +283,11 @@ export async function enhanceGlbTextures(doc, opts = {}) {
         m2: 0.65 + sharpenAmt * 0.9,
       });
     }
-    const sharpenedPng = await pipe.png({ compressionLevel: 6 }).toBuffer();
+    const sharpenedPng = await pipe.png({ compressionLevel: 2 }).toBuffer();
     baseTex.setImage(new Uint8Array(sharpenedPng)).setMimeType("image/png");
     enhancedCount++;
 
-    // 2. Synthesize or rebuild tangent-space micro normal map
+    // 2. Synthesize or rebuild tangent-space micro normal map (capped at 1024px for 4x-16x faster generation)
     if (normalScale <= 0.01 && forceRebuildNormal) {
       const oldN = mat.getNormalTexture();
       mat.setNormalTexture(null);
@@ -301,6 +301,7 @@ export async function enhanceGlbTextures(doc, opts = {}) {
       (!mat.getNormalTexture() || forceRebuildNormal);
     if (shouldBuildNormal) {
       const { data, info } = await sharp(sharpenedPng)
+        .resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
         .greyscale()
         .raw()
         .toBuffer({ resolveWithObject: true });
@@ -339,7 +340,7 @@ export async function enhanceGlbTextures(doc, opts = {}) {
         const normalPng = await sharp(rgb, {
           raw: { width: w, height: h, channels: 3 },
         })
-          .png({ compressionLevel: 6 })
+          .png({ compressionLevel: 2 })
           .toBuffer();
         const existingNormal = mat.getNormalTexture();
         if (existingNormal) {

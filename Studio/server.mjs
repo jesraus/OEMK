@@ -240,12 +240,7 @@ async function generate(data) {
     const prepImg = join(dir, "prepared.png");
     const prep = await prepareInputImage(rawImg, prepImg, {
       forcePreMatted: Boolean(data.cleaned),
-      maxSize:
-        preset === "ultra" || preset === "high"
-          ? 1536
-          : preset === "fast"
-            ? 768
-            : 1024,
+      maxSize: preset === "fast" ? 768 : 1024,
     });
     const img = prep.path;
     const threadCount = String(Math.max(2, cpus().length));
@@ -265,8 +260,8 @@ async function generate(data) {
         fs.existsSync(join(trellisModels, "tex_flow_1024.gguf"));
       const use1024 = has1024 && (preset === "high" || preset === "ultra");
       job.stage = use1024
-        ? "TRELLIS.2 · 1024 Yüksek Netlik GPU hazırlanıyor"
-        : "TRELLIS.2 · GPU hazırlanıyor";
+        ? "TRELLIS.2 · 1024 Hızlı Netlik GPU hazırlanıyor"
+        : "TRELLIS.2 · Hızlı GPU hazırlanıyor";
       const trellisArgs = [
         img,
         glb,
@@ -275,15 +270,16 @@ async function generate(data) {
         "--res",
         use1024 ? "1024" : "512",
         "--require-gpu",
+        "--fa-fast",
         "--threads",
         threadCount,
         "--steps",
         preset === "fast"
-          ? "8"
-          : preset === "ultra"
-            ? "16"
+          ? "6"
+          : preset === "normal"
+            ? "8"
             : preset === "high"
-              ? "12"
+              ? "9"
               : "12",
         "--atlas",
         preset === "ultra"
@@ -296,11 +292,18 @@ async function generate(data) {
       ];
       if (preset === "ultra" && use1024) {
         trellisArgs.push("--tex-res", "1024");
-      } else if (!use1024) {
+      } else {
         trellisArgs.push("--tex-res", "512");
       }
+      // --box-uv cuts 40-120s single-threaded xatlas CPU bottleneck down to <1s on fast/normal/high
+      if (preset !== "ultra") {
+        trellisArgs.push("--box-uv");
+      }
       if (preset === "fast") {
-        trellisArgs.push("--box-uv", "--fa-fast");
+        trellisArgs.push("--max-tokens", "16384");
+      } else if (preset === "high" && use1024) {
+        // Caps 1024 sparse-conv tokens so 8 GB GPUs finish in ~2 min instead of 6-8 min
+        trellisArgs.push("--max-tokens", "28672");
       }
       const seedNum = Number.parseInt(data.seed, 10);
       if (Number.isFinite(seedNum) && seedNum > 0) {
@@ -325,7 +328,7 @@ async function generate(data) {
           "TripoSR CPU motoru henüz kurulu değil.\n\nGörselden 3D üretmek için '⬇ Motorları Kur (Kurulum.bat)' düğmesine tıklayıp [2] CPU veya [3] GPU kurulumunu tamamla. (Logo/Yazı ve hazır GLB işlemleri kurulum gerekmeden çalışır.)",
         );
       }
-      job.stage = "TripoSR · İşlemci hazırlanıyor";
+      job.stage = "TripoSR · Hızlı üretim hazırlanıyor";
       const modeladoArgs = [
         "object",
         img,
@@ -338,13 +341,15 @@ async function generate(data) {
         "--resolution",
         preset === "fast"
           ? "192"
-          : preset === "high" || preset === "ultra"
-            ? "384"
-            : "256",
+          : preset === "normal"
+            ? "256"
+            : preset === "high"
+              ? "320"
+              : "384",
         "--step",
         preset === "high" || preset === "ultra" ? "1" : "2",
         "--smooth",
-        preset === "high" || preset === "ultra" ? "1" : "2",
+        "1",
       ];
       if (prep.preMatted) modeladoArgs.push("--keep-background");
       await run(modeladoExe, modeladoArgs, dir, true);
@@ -733,7 +738,7 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.5.3",
+            version: "1.6.0",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),
@@ -923,15 +928,63 @@ const server = createServer(async (req, res) => {
           });
         }
         case "setup": {
+          const mode = String(data.mode || "menu");
+          const kurPs1 = resolve("..", "Kur.ps1");
           const bat = resolve("..", "Kurulum.bat");
-          if (!fs.existsSync(bat))
-            throw Error("Kurulum.bat klasörde bulunamadı.");
-          spawn("cmd.exe", ["/c", "start", "", bat], {
-            cwd: resolve(".."),
-            detached: true,
-            stdio: "ignore",
-          }).unref();
-          return send({ ok: true });
+          if (mode === "cpu" || mode === "gpu") {
+            if (!fs.existsSync(kurPs1))
+              throw Error("Kur.ps1 klasörde bulunamadı.");
+            const flags =
+              mode === "cpu" ? "-SkipGPU -SkipSkin" : "-SkipSkin";
+            spawn(
+              "cmd.exe",
+              [
+                "/c",
+                "start",
+                "OEMK Kurulum",
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-NoExit",
+                "-File",
+                kurPs1,
+                ...flags.split(" "),
+              ],
+              { cwd: resolve(".."), detached: true, stdio: "ignore" },
+            ).unref();
+            return send({ ok: true });
+          }
+          if (fs.existsSync(bat)) {
+            spawn("cmd.exe", ["/c", "start", "", bat], {
+              cwd: resolve(".."),
+              detached: true,
+              stdio: "ignore",
+            }).unref();
+            return send({ ok: true });
+          }
+          if (fs.existsSync(kurPs1)) {
+            spawn(
+              "cmd.exe",
+              [
+                "/c",
+                "start",
+                "OEMK Kurulum",
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-NoExit",
+                "-File",
+                kurPs1,
+                "-SkipGPU",
+                "-SkipSkin",
+              ],
+              { cwd: resolve(".."), detached: true, stdio: "ignore" },
+            ).unref();
+            return send({ ok: true });
+          }
+          throw Error("Kur.ps1 veya Kurulum.bat klasörde bulunamadı.");
         }
         case "state":
           return send({

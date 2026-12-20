@@ -1,9 +1,9 @@
-﻿# OEMK 1.5.2 · Tamamen Açık Kaynak Yerel 3D Atölye Kurulum Betiği (Windows x64 / PowerShell 5.1 & 7)
+﻿# OEMK 1.6.0 · Tamamen Açık Kaynak Yerel 3D Atölye Kurulum Betiği (Windows x64 / PowerShell 5.1 & 7)
 # Kaynak ve lisans: https://github.com/jesraus/OEMK (MIT)
 param([switch]$SkipGPU,[switch]$SkipSkin,[switch]$UiOnly)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Join-Path $PSScriptRoot 'Studio')
-Write-Host '=== OEMK 1.5.2 · Açık Kaynak Yerel 3D Atölye Kurulumu ===' -ForegroundColor Cyan
+Write-Host '=== OEMK 1.6.0 · Açık Kaynak Yerel 3D Atölye Kurulumu ===' -ForegroundColor Cyan
 
 $nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
 if(!$nodeCmd){
@@ -43,7 +43,7 @@ if($UiOnly){
  Write-Host 'Arayüz ve yerel paketler hazırlandı (-UiOnly).' -ForegroundColor Green
  Write-Host '[5/5] OEMK.exe kontrol ediliyor...'
  if(!(Test-Path '..\OEMK.exe')){ & ./build.ps1 }
- Write-Host 'OEMK 1.5.2 hazır. OEMK.exe ile başlatabilirsin.' -ForegroundColor Green
+ Write-Host 'OEMK 1.6.0 hazır. OEMK.exe ile başlatabilirsin.' -ForegroundColor Green
  exit 0
 }
 Write-Host '[2/5] Blender Rigger eklentisi ve TripoSR (Modelado) hazırlanıyor...'
@@ -86,4 +86,4 @@ if(!$SkipSkin){
 }
 Write-Host '[5/5] OEMK.exe derleniyor...'
 & ./build.ps1
-Write-Host 'OEMK 1.5.2 hazır. OEMK.exe ile başlat. (Ayrıntılar: KURULUM.md ve KAYNAKLAR.md)' -ForegroundColor Green
+Write-Host 'OEMK 1.6.0 hazır. OEMK.exe ile başlat. (Ayrıntılar: KURULUM.md ve KAYNAKLAR.md)' -ForegroundColor Green

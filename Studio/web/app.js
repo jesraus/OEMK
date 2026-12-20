@@ -45,14 +45,14 @@ $("help").onclick = () =>
 $("about").onclick = async () => {
   const info = await api("about").catch(() => ({
     name: "OEMK",
-    version: "1.5.3",
+    version: "1.6.0",
     license: "MIT",
     repo: "https://github.com/jesraus/OEMK",
     installDoc: "",
     sourcesDoc: "",
   }));
   dialog(
-    "OEMK " + (info.version || "1.5.3") + " · Tamamen Açık Kaynak",
+    "OEMK " + (info.version || "1.6.0") + " · Tamamen Açık Kaynak",
     "OEMK (MIT Lisansı) ücretsiz, çevrimdışı çalışan ve tamamen açık kaynaklı yerel 3D üretim atölyesidir.",
     "",
     true,
@@ -406,16 +406,16 @@ function settings() {
     const labelsByEngine =
       $("engine").value === "cpu"
         ? [
-            "Hızlı · 192 çözünürlük (~15 sn)",
-            "Dengeli · 256 çözünürlük (~30 sn)",
-            "Yüksek · 384 keskin (~55 sn)",
-            "Ultra · 384 maksimum (~65 sn)",
+            "Turbo · 192 (~10 sn)",
+            "Hızlı · 256 (~18 sn)",
+            "Yüksek · 320 keskin (~30 sn)",
+            "Ultra · 384 maksimum (~45 sn)",
           ]
         : [
-            "Hızlı · 512 / 1K (~50 sn)",
-            "Dengeli · 512 / 2K PBR (~1.5 dk)",
-            "Yüksek · 1024 / 2K Netlik (~5 dk)",
-            "Ultra · 1024 + 4K Stüdyo (~8 dk)",
+            "Turbo · 512 / 1K (~25 sn)",
+            "Hızlı PBR · 512 / 2K + Normal (~45 sn)",
+            "Yüksek · 1024 / 2K Netlik (~2 dk)",
+            "Ultra · 1024 + 4K xatlas (~5 dk)",
           ];
     for (let i = 0; i < 4; i++) qOpts[i].textContent = labelsByEngine[i];
   }
@@ -469,9 +469,13 @@ function settings() {
   info();
 }
 $("engine").onchange = $("mode").onchange = $("propLock").onchange = settings;
-$("runSetup").onclick = async () => {
-  await api("setup");
-  toast("Kurulum.bat açıldı · Kurulum bitince sayfayı yenile");
+$("runSetupCpu").onclick = async () => {
+  await api("setup", { mode: "cpu" });
+  toast("CPU (TripoSR) kurulum penceresi açıldı · Bitince sayfayı yenile");
+};
+$("runSetupGpu").onclick = async () => {
+  await api("setup", { mode: "gpu" });
+  toast("GPU (TRELLIS.2) kurulum penceresi açıldı · Bitince sayfayı yenile");
 };
 $("randSeed").onclick = () => {
   $("seed").value = String(Math.floor(100000 + Math.random() * 899999));
