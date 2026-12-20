@@ -14,9 +14,10 @@ OEMK **tamamen açık kaynaklıdır (MIT Lisansı)** ve kurulumdan sonra hiçbir
 ## 2. Hızlı Kurulum (Önerilen)
 
 1. [GitHub Releases](https://github.com/jesraus/OEMK/releases/latest) sayfasından `OEMK-Windows.zip` dosyasını indir.
-2. Arşivi kısa bir klasöre çıkar (örneğin `C:\OEMK`).
-3. **Tek tıkla kurulum**: Klasördeki **`Kurulum.bat`** dosyasına çift tıkla ve menüden profil seç (PowerShell 7 veya komut satırı gerekmez).
-   - İstersen doğrudan **`OEMK.exe`** dosyasına da çift tıklayabilirsin: `Studio\node_modules` eksikse ilk açılışta paketleri otomatik kurar ve yerel sunucuyu başlatır.
+2. Arşivi bir klasöre çıkar (örneğin `C:\OEMK`).
+3. **Sıfır kurulum — doğrudan `OEMK.exe`’ye çift tıkla**:
+   - Bilgisayarda Node.js yoksa taşınabilir Node.js (~33 MB), `Studio\node_modules` (~15 sn) ve hızlı 3D motoru (Modelado + TripoSR) ilk açılışta **otomatik kurulur** ve uygulama açılır.
+   - NVIDIA 8 GB+ GPU ile TRELLIS.2 1024 PBR kurmak için uygulama içindeki **`⬇ GPU Kur (~19 GB)`** düğmesine veya klasördeki **`Kurulum.bat`** dosyasına tıklaman yeterli.
 4. Terminalden kurmak isteyenler için:
 
 | Kurulum profili | Komut |

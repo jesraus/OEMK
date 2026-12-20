@@ -15,5 +15,5 @@ foreach($size in $sizes){
 }
 foreach($bytes in $images){$ico.Write([byte[]]$bytes)}
 $ico.Close();$src.Dispose()
-& "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /win32icon:OEMK.ico /out:..\OEMK.exe launcher.cs
+& "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /r:System.IO.Compression.FileSystem.dll /win32icon:OEMK.ico /out:..\OEMK.exe launcher.cs
 if($LASTEXITCODE){throw "OEMK.exe derlenemedi"}

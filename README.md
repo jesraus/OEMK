@@ -32,8 +32,8 @@ Logo motoru CPU üzerinde maskeden dış hatları çıkarır ve bu hatlara hacim
 
 Windows x64 üzerinde PowerShell 7, Node.js 24 ve npm, Git ve güncel Edge kullan. Blender çıktısı için kurulu herhangi bir güncel Blender sürümü (otomatik algılanır) gerekir. Tam kurulum için en az 30 GB boş alan önerilir. Model dosyaları GitHub paketinin dışında tutulur ve kurulumda kendi kaynaklarından indirilir. Tam model seti yaklaşık 19,6 GB’tır.
 
-1. [En yeni sürümden](https://github.com/jesraus/OEMK/releases/latest) `OEMK-Windows.zip` dosyasını indir ve tamamını bir klasöre (örneğin `C:\OEMK`) çıkar.
-2. **Tek tıkla kurulum**: Klasördeki **`Kurulum.bat`** dosyasına çift tıkla ve menüden istediğin profili seç (PowerShell 7 veya terminal komutu gerekmez). İstersen doğrudan **`OEMK.exe`** dosyasına da çift tıklayabilirsin; `Studio\node_modules` eksikse ilk açılışta paketleri otomatik kurup yerel sunucuyu açar.
+1. [En yeni sürümden](https://github.com/jesraus/OEMK/releases/latest) `OEMK-Windows.zip` dosyasını indir ve bir klasöre (örneğin `C:\OEMK`) çıkar.
+2. **Sıfır kurulum — doğrudan `OEMK.exe`’ye çift tıkla**: Bilgisayarda Node.js, paketler veya hızlı 3D motoru (Modelado / TripoSR) eksikse `OEMK.exe` ilk açılışta hepsini canlı ilerlemeyle **otomatik kurar** ve uygulamayı açar. NVIDIA 8 GB+ ekran kartın varsa uygulama içinden tek tıkla **`⬇ GPU Kur (~19 GB)`** veya klasördeki `Kurulum.bat` ile TRELLIS.2 1024 PBR motorunu da ekleyebilirsin.
 3. Terminalden kurmak istersen `Kur.ps1` dosyasının bulunduğu klasörde aşağıdaki seçeneklerden birini çalıştırabilirsin. Başlatıcıyı (`OEMK.exe`) yanındaki `Studio` klasörüyle birlikte tut. Kaynakları [launcher.cs](Studio/launcher.cs) ve [build.ps1](Studio/build.ps1) içindedir.
 
 | Kurulum | Komut |

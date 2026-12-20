@@ -1,5 +1,14 @@
 # Sürüm notları
 
+## v1.7.0 · 21 Aralık 2026
+
+- **Sıfır Kurulum · Tek Tıkla `OEMK.exe` Otomatik Kurulum (`launcher.cs`)**:
+  - `OEMK-Windows.zip` çıkarılıp doğrudan **`OEMK.exe`**’ye tıklandığında eksik olan her şey otomatik kurulur (Node.js veya komut satırı gerekmez):
+    1. **[1/4] Taşınabilir Node.js**: Bilgisayarda Node.js yoksa resmi `node-v22.14.0-win-x64.zip` (~33 MB) otomatik indirilip `Studio\engines\nodejs` içine çıkarılır.
+    2. **[2/4] Uygulama Paketleri**: `Studio\node_modules` eksikse otomatik kurulur (~15 sn).
+    3. **[3/4] Hızlı 3D Motoru (Modelado + TripoSR)**: Hiçbir 3D motoru kurulu değilse ilk açılışta tek seferlik SHA-256 doğrulamalı Modelado + TripoSR (~1,7 GB) canlı MB ilerlemesiyle sessizce kurulur (istersen açılış ekranından `Atla` ile anında arayüze geçilebilir).
+    4. **[4/4] Anında Açılış**: Sonraki açılışlarda tüm kontroller `0 ms` geçer ve uygulama ~1,5 sn’de açılır; NVIDIA 8 GB+ GPU sahipleri isterse uygulama içinden tek tıkla **`⬇ GPU Kur (~19 GB)`** ile TRELLIS.2 1024 PBR ekleyebilir.
+
 ## v1.6.0 · 21 Aralık 2026
 
 - **3×–4× Hızlandırma Paketi (TRELLIS.2 GPU + PBR Son-İşleme)**:
