@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="token" content="@@token@@" />
+    <title>OEMK · 3D Atölye</title>
+    <link rel="icon" href="/OEMK.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/three/build/three.module.js",
+          "three/addons/": "/three/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header>
+      <img src="/OEMK.png" width="43" height="43" /><strong>OEMK</strong
+      ><span class="bar"></span><span>3D Atölye</span><span class="push"></span
+      ><small id="status">Motorlar kontrol ediliyor</small
+      ><button id="help">? &nbsp; Kılavuz</button
+      ><button id="quit" title="Yerel sunucuyu kapat">Çıkış</button>
+    </header>
+    <div class="sys">
+      <button id="machine">Donanım taranıyor…</button
+      ><button id="compare">Modelleri karşılaştır ↗</button>
+    </div>
+    <main>
+      <aside class="left">
+        <h2><b>1</b> Model oluştur</h2>
+        <label class="drop" id="drop"
+          ><input
+            type="file"
+            id="upload"
+            accept="image/png,image/jpeg"
+            hidden
+          /><img src="/assets/Atlas.png" id="preview" /><span
+            ><strong id="label">Görsel seç</strong><em>PNG veya JPG sürükle</em
+            ><em id="example">Örnek robot seçili</em></span
+          ></label
+        >
+        <div id="rating">Ölçülüyor…</div>
+        <label>Model adı<input id="name" value="Atlas" maxlength="36" /></label>
+        <label
+          >Üretim motoru<select id="engine">
+            <option value="cpu">TripoSR · İşlemci</option>
+            <option value="gpu">TRELLIS.2 · Ekran kartı</option>
+            <option value="base">Açık modeli işle</option>
+          </select></label
+        >
+        <label id="qualityLabel"
+          >Çözünürlük<select id="quality">
+            <option value="normal">Standart · 256</option>
+            <option value="high">Yüksek · 384</option>
+          </select></label
+        >
+        <label
+          >Model türü<select id="mode">
+            <option value="human">İnsansı · 5 hareket</option>
+            <option value="static">Nesne · Hareketsiz</option>
+            <option value="skin">SkinTokens · Otomatik iskelet</option>
+          </select></label
+        >
+        <p id="hint">Önden görünen, ayakta ve kolları açık karakterler için.</p>
+        <label
+          >Hedef üçgen sayısı<select id="budget">
+            <option value="12000">12.000 · Mobil</option>
+            <option selected value="24000">24.000 · Dengeli</option>
+            <option value="48000">48.000 · Detaylı</option>
+            <option value="0">Orijinali koru</option>
+          </select></label
+        >
+        <button class="primary" id="make">✦ &nbsp; Model üret</button>
+        <div id="progress" hidden></div>
+      </aside>
+      <section>
+        <div class="viewport" id="view">
+          <div class="viewtop">
+            <div>
+              <small>3D ÖNİZLEME</small>
+              <h1 id="title">Atlas</h1>
+            </div>
+            <button id="reset" title="Kamerayı sıfırla">⟳ &nbsp; Ortala</button>
+          </div>
+          <div class="tools">
+            <button id="bone" disabled>İskelet</button
+            ><button id="wire">Tel kafes</button
+            ><button id="spin">Döndür</button>
+          </div>
+        </div>
+        <div class="player">
+          <h2><b>2</b> Hareketi dene</h2>
+          <div class="strip">
+            <button id="play" title="Duraklat">Ⅱ</button>
+            <div id="clips"></div>
+          </div>
+          <div class="time">
+            <span id="elapsed">0.00</span
+            ><input type="range" min="0" max="1000" value="0" id="seek" /><span
+              id="total"
+              >0.00</span
+            >
+          </div>
+        </div>
+      </section>
+      <aside class="right">
+        <h2>Model arşivi</h2>
+        <select id="library" aria-label="Model arşivi"></select>
+        <div class="info">
+          <div><span>Üçgen</span><strong id="faces">—</strong></div>
+          <div><span>Boyut</span><strong id="size">—</strong></div>
+          <div><span>Kemik</span><strong id="bones">—</strong></div>
+          <div><span>Animasyon</span><strong id="anims">—</strong></div>
+        </div>
+        <div class="row">
+          <a id="download" download>↓ &nbsp; GLB indir</a
+          ><button id="blender">Blender’da aç</button>
+        </div>
+        <button id="blend">↓ &nbsp; Blender dosyası (.blend)</button>
+        <button class="link" id="folder">Dosyayı klasörde göster ↗</button>
+        <hr />
+        <h2><b>3</b> Oyuna aktar</h2>
+        <label>Three.js projesi<select id="projects"></select></label>
+        <p id="dir"></p>
+        <button class="link" id="add">＋ Proje klasörü ekle</button>
+        <button id="export" class="primary">Projeye aktar &nbsp; →</button>
+        <p>Model ve yükleme kodu eklenir. Oyun kodun değişmez.</p>
+      </aside>
+    </main>
+    <dialog id="dialog">
+      <button id="close">✕</button>
+      <h2 id="dtitle"></h2>
+      <p id="dbody"></p>
+      <div id="analysis"></div>
+      <pre id="code"></pre>
+      <button id="copy" class="primary">Kodu kopyala</button>
+    </dialog>
+    <div id="toast" hidden></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
