@@ -1,10 +1,15 @@
 import sys,os,bpy
 from pathlib import Path
 here=Path(__file__).resolve().parent
-sys.path.insert(0, str(here/'engines'/'Rigger'))
-import rigger
-rigger.register()
-print('OEMK Rigger',rigger.bl_info['version'])
+rigger_dir=here/'engines'/'Rigger'
+if rigger_dir.exists():
+    try:
+        sys.path.insert(0, str(rigger_dir))
+        import rigger
+        rigger.register()
+        print('OEMK Rigger',rigger.bl_info['version'])
+    except Exception as ex:
+        print('OEMK Rigger atlandi:', ex)
 args=sys.argv[sys.argv.index('--')+1:]
 if args:
     bpy.ops.import_scene.gltf(filepath=str(Path(args[0]).resolve()))

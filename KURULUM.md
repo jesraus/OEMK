@@ -6,7 +6,7 @@ OEMK **tamamen açık kaynaklıdır (MIT Lisansı)** ve kurulumdan sonra hiçbir
 
 - **İşletim sistemi**: Windows 10/11 x64
 - **PowerShell 7 (`pwsh`)**, **Node.js 24+ (npm dahil)**, **Git** ve güncel **Microsoft Edge**
-- **Blender çıktısı için** (isteğe bağlı): Blender 5.2 (`C:\Program Files\Blender Foundation\Blender 5.2\blender.exe`)
+- **Blender çıktısı için** (isteğe bağlı): Kurulu herhangi bir güncel Blender sürümü (`C:\Program Files\Blender Foundation\` altından otomatik algılanır)
 - **Disk alanı**:
   - Sadece CPU (TripoSR + logo/yazı + 19 kemikli OEMK iskeleti): ~3 GB
   - Tüm motorlar (TRELLIS.2 GPU + SkinTokens dahil): en az 30 GB boş alan (ağırlıklar yaklaşık 19,6 GB)

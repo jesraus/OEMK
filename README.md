@@ -20,7 +20,7 @@ Tek bir görselden oyun nesnesi üret, karakterin elindeki veya sırtındaki eş
 | Aksesuar | Ürünü yakın çek, silueti kesme | Oyun kopyası için düşük üçgen hedefi |
 | Logo ve amblem | Şeffaf PNG veya SVG ile dış hat çıkarma | Dokulu ön ve arka yüz, renkli kenar, iç boşluklar |
 | Harf ve yazı | Metin gir veya görsel yükle | Yazı tipi, renk ve kalınlık ayarlı kabartma |
-| Karakter ve canlı | Önden, tam boy, ayrık uzuvlar veya mevcut GLB | Orijinal, uyarlanmış rig + 5 hareket, sadece iskelet, tümü veya SkinTokens |
+| Karakter ve canlı | Önden, tam boy, ayrık uzuvlar veya mevcut GLB | Orijinal, uyarlanmış rig + 10 hareket, sadece iskelet, tümü veya SkinTokens |
 
 **Hızlı başlangıç** — Sol panelden türü seç, görselini ekle ve üretim motorunu belirle. Üretimin ardından sürümü sağdaki arşivden seç. Modeli fareyle çevir ve kaydırma tekerleğiyle yakınlaştır. Sağ üstteki tema düğmesi açık ve karanlık görünüm arasında geçiş yapar; seçimin sonraki açılış için saklanır. Önizlemedeki **PNG kaydet** düğmesi mevcut açının görüntüsünü indirir.
 
@@ -30,7 +30,7 @@ Logo motoru CPU üzerinde maskeden dış hatları çıkarır ve bu hatlara hacim
 
 ## Kurulum
 
-Windows x64 üzerinde PowerShell 7, Node.js 24 ve npm, Git ve güncel Edge kullan. Blender çıktısı için Blender 5.2 gerekir. Tam kurulum için en az 30 GB boş alan önerilir. Model dosyaları GitHub paketinin dışında tutulur ve kurulumda kendi kaynaklarından indirilir. Tam model seti yaklaşık 19,6 GB’tır.
+Windows x64 üzerinde PowerShell 7, Node.js 24 ve npm, Git ve güncel Edge kullan. Blender çıktısı için kurulu herhangi bir güncel Blender sürümü (otomatik algılanır) gerekir. Tam kurulum için en az 30 GB boş alan önerilir. Model dosyaları GitHub paketinin dışında tutulur ve kurulumda kendi kaynaklarından indirilir. Tam model seti yaklaşık 19,6 GB’tır.
 
 1. [En yeni sürümden](https://github.com/jesraus/OEMK/releases/latest) `OEMK-Windows.zip` dosyasını indir ve tamamını örneğin `C:\OEMK` içine çıkar.
 2. `Kur.ps1` dosyasının bulunduğu klasörde bir terminal aç. Aşağıdaki seçeneklerden birini çalıştır.
@@ -56,9 +56,9 @@ Karakter ve canlı kategorisinde hem görselden üretimde hem de **Açık modeli
 
 | Çıktı seçeneği | Ne üretir? |
 |---|---|
-| **Tümü · Orijinal + Rig + İskelet** | Ham orijinal GLB (`-Original.glb`), 19 kemikli uyarlanmış rig + 5 hareket (`.glb`) ve gerçek hiyerarşik kemiklerle ayrı iskelet GLB (`-Skeleton.glb`). Önizleme çubuğundan üçü arasında tek tıkla geçilir ve aktif olan GLB, Blender veya Three.js’e aktarılır. |
-| **Uyarlanmış rig + 5 hareket** | Gövde merkezini ve eklemleri ayrı dilimlerden ölçüp rigli model üretir; yanında ham orijinal kopyayı da saklar. |
-| **Sadece iskelet · 5 hareket** | Three.js ve Blender’da doğrudan görünen kemik geometrisiyle gerçek hiyerarşik eklemleri ve 5 klibi ayrı GLB olarak çıkarır. Model zaten iskeletli veya animasyonluysa mevcut kemik ve klipler bozulmadan korunur. |
+| **Tümü · Orijinal + Rig + İskelet** | Ham orijinal GLB (`-Original.glb`), 19 kemikli uyarlanmış rig + 10 hareket (`.glb`) ve gerçek hiyerarşik kemiklerle ayrı iskelet GLB (`-Skeleton.glb`). Önizleme çubuğundan üçü arasında tek tıkla geçilir ve aktif olan GLB, Blender veya Three.js’e aktarılır. |
+| **Uyarlanmış rig + 10 hareket** | Gövde merkezini ve eklemleri ayrı dilimlerden ölçüp rigli model üretir; yanında ham orijinal kopyayı da saklar. |
+| **Sadece iskelet · 10 hareket** | Three.js ve Blender’da doğrudan görünen kemik geometrisiyle gerçek hiyerarşik eklemleri ve 10 klibi ayrı GLB olarak çıkarır. Model zaten iskeletli veya animasyonluysa mevcut kemik ve klipler bozulmadan korunur. |
 | **Orijinal GLB (değiştirmeden)** | Sadeleştirme (`optimize`) ve rig uygulamadan modeli olduğu gibi kaydeder. |
 | **SkinTokens · Otomatik iskelet** | CPU üzerinde farklı gövdelere kemik ve ağırlık tahmin eder (deneysel). |
 
@@ -87,7 +87,7 @@ Three.js aktarımında üretilen modül `actor.attachProp('./Esya-Props.glb', 'R
 
 ## Blender
 
-**GLB indir** seçeneği aktif modelin taşınabilir dosyasını verir. **Blender’da aç** o oturumda Rigger’ı da yükler. **Blender dosyası** düzenlenebilir bir `.blend` kopyası üretir. Entegrasyon varsayılan `C:\Program Files\Blender Foundation\Blender 5.2\blender.exe` konumunu kullanır. GLB dosyasını başka bir Blender sürümüne elle de alabilirsin.
+**GLB indir** seçeneği aktif modelin taşınabilir dosyasını verir. **Blender’da aç** o oturumda Rigger kuruluysa otomatik yükler. **Blender dosyası** düzenlenebilir bir `.blend` kopyası üretir. Entegrasyon `C:\Program Files\Blender Foundation\` altındaki en güncel Blender sürümünü otomatik algılar. GLB dosyasını başka bir Blender sürümüne elle de alabilirsin.
 
 ## Three.js
 

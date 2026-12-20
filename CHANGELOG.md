@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## v1.4.2 · 21 Aralık 2026
+
+- **Motor Bazlı Dinamik Kalite Profilleri (`app.js`)**: TripoSR (CPU) seçildiğinde kalite menüsü artık gerçek `192 / 256 / 384` çözünürlük ve süre etiketlerini, TRELLIS.2 (GPU) seçildiğinde `512 / 1024 · 1K/2K/4K PBR` etiketlerini gösterir.
+- **2D Eşya Temizleyici & Toplu Kuyruk Düzeltmeleri (`app.js`)**: Sihirli Değnek sonrası yeniden açılışta araç düğmesi/etiketi sıfırlanması düzeltildi, `Ctrl+Z` geri alma kısayolu eklendi; üretim iptal edildiğinde toplu kuyruk artık bir sonraki görsele geçmeden durur.
+- **Canlı İlerleme, Arena & Blender Dayanıklılığı (`server.mjs`, `arena.js`, `blender.py`, `index.html`)**: TRELLIS.2 `[flow]` yüzde taşma hatası (erken `%82` takılması) düzeltildi; Deneme Sahnesi’nde ölüm zamanlayıcısı ve bot vurulma parlaklığı temizlendi; `blender.py` Rigger eklentisi yoksa çökmeden `.blend` üretecek şekilde korumaya alındı; açılışta DirectML kutucuğu ve başlık titremesi giderildi.
+
 ## v1.4.1 · 21 Aralık 2026
 
 - **Otomatik PBR Doku Keskinleştirme & Tangent-Space Normal Map (`preprocess.mjs` + `motion.mjs`)**: Üretilen dokulu modellerin `baseColorTexture` PNG atlasına kenar koruyucu keskinleştirme uygulanır ve eksik olan PBR `normalTexture` otomatik sentezlenerek yüzey detayları (zırh çizgileri, kumaş kıvrımları, taş/ahşap dokusu) belirginleştirilir.

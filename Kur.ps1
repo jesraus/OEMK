@@ -1,9 +1,9 @@
-﻿# OEMK 1.2 · Tamamen Açık Kaynak Yerel 3D Atölye Kurulum Betiği (Windows x64 / PowerShell 7)
+﻿# OEMK 1.4.2 · Tamamen Açık Kaynak Yerel 3D Atölye Kurulum Betiği (Windows x64 / PowerShell 7)
 # Kaynak ve lisans: https://github.com/jesraus/OEMK (MIT)
 param([switch]$SkipGPU,[switch]$SkipSkin)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Join-Path $PSScriptRoot 'Studio')
-Write-Host '=== OEMK 1.2 · Açık Kaynak Yerel 3D Atölye Kurulumu ===' -ForegroundColor Cyan
+Write-Host '=== OEMK 1.4.2 · Açık Kaynak Yerel 3D Atölye Kurulumu ===' -ForegroundColor Cyan
 function Confirm-Result { if($LASTEXITCODE -ne 0){throw "İşlem başarısız. Çıkış kodu $LASTEXITCODE"} }
 function Get-OemkFile([string]$url,[string]$file,[string]$hash){
  if((Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file).Hash -eq $hash){return}
@@ -63,4 +63,4 @@ if(!$SkipSkin){
 }
 Write-Host '[5/5] OEMK.exe derleniyor...'
 & ./build.ps1
-Write-Host 'OEMK 1.2 hazır. OEMK.exe ile başlat. (Ayrıntılar: KURULUM.md ve KAYNAKLAR.md)' -ForegroundColor Green
+Write-Host 'OEMK 1.4.2 hazır. OEMK.exe ile başlat. (Ayrıntılar: KURULUM.md ve KAYNAKLAR.md)' -ForegroundColor Green

@@ -115,6 +115,7 @@ function run(exe, args, cwd = process.cwd(), stage = false) {
     const p = spawn(exe, args, { cwd, windowsHide: true });
     if (stage) activeChild = p;
     let logs = "";
+    let stageBase = 10;
     const log = (b) => {
       const l = b.toString();
       logs = (logs + l).slice(-4500);
@@ -123,7 +124,8 @@ function run(exe, args, cwd = process.cwd(), stage = false) {
         if (m) {
           const step = +m[1],
             total = +m[2];
-          job.percent = Math.min(82, Math.round(10 + (step / total) * 72));
+          stageBase = Math.min(78, Math.round(10 + ((step - 1) / total) * 70));
+          job.percent = Math.max(job.percent || 0, stageBase);
           job.stage =
             "TRELLIS.2 · " +
             [
@@ -141,8 +143,8 @@ function run(exe, args, cwd = process.cwd(), stage = false) {
         if (fm) {
           const fs = +fm[1],
             ft = Math.max(1, +fm[2]);
-          const base = job.percent || 20;
-          job.percent = Math.min(82, Math.max(base, Math.round(base + (fs / ft) * 8)));
+          const nextPct = Math.min(82, Math.round(stageBase + (fs / ft) * 10));
+          job.percent = Math.max(job.percent || 0, nextPct);
         }
         if (/Encoding/.test(l)) {
           job.stage = "TripoSR · Görsel kodlanıyor";
@@ -701,7 +703,7 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.4.1",
+            version: "1.4.2",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),

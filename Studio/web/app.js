@@ -45,14 +45,14 @@ $("help").onclick = () =>
 $("about").onclick = async () => {
   const info = await api("about").catch(() => ({
     name: "OEMK",
-    version: "1.2.0",
+    version: "1.4.2",
     license: "MIT",
     repo: "https://github.com/jesraus/OEMK",
     installDoc: "",
     sourcesDoc: "",
   }));
   dialog(
-    "OEMK " + (info.version || "1.4.1") + " · Tamamen Açık Kaynak",
+    "OEMK " + (info.version || "1.4.2") + " · Tamamen Açık Kaynak",
     "OEMK (MIT Lisansı) ücretsiz, çevrimdışı çalışan ve tamamen açık kaynaklı yerel 3D üretim atölyesidir.",
     "",
     true,
@@ -300,7 +300,9 @@ function compare() {
     div.append(b);
   });
   row(
-    "Her yol GLB ile Three.js ve Blender’a aktarılır. Blender 5.2 ve Rigger ile .blend dosyası oluşturabilirsin.",
+    "Her yol GLB ile Three.js ve Blender’a aktarılır. " +
+      (state.blender ? "Blender " + state.blender : "Kurulu Blender") +
+      " ve Rigger ile .blend dosyası oluşturabilirsin.",
   );
   row(
     "Uyum tahmini, başarı olasılığı değildir. OEMK hedefleri işlemci ve RAM için 4 çekirdek / 8 GB, SkinTokens için 8 çekirdek / 16 GB (%55 / %45). TRELLIS için 8 GB VRAM / 16 GB RAM (%65 / %35). Her bileşen en çok %100 sayılır. Boş bellek anlık değişir.",
@@ -399,6 +401,24 @@ function settings() {
   $("budgetLabel").hidden =
     flat() || (isChar && ["original", "skeleton"].includes(m));
   $("qualityLabel").hidden = flat() || $("engine").value === "base";
+  const qOpts = $("quality").options;
+  if (qOpts.length >= 4) {
+    const labelsByEngine =
+      $("engine").value === "cpu"
+        ? [
+            "Hızlı · 192 çözünürlük (~15 sn)",
+            "Dengeli · 256 çözünürlük (~30 sn)",
+            "Yüksek · 384 keskin (~55 sn)",
+            "Ultra · 384 maksimum (~65 sn)",
+          ]
+        : [
+            "Hızlı · 512 / 1K (~50 sn)",
+            "Dengeli · 512 / 2K PBR (~1.5 dk)",
+            "Yüksek · 1024 / 2K Netlik (~5 dk)",
+            "Ultra · 1024 + 4K Stüdyo (~8 dk)",
+          ];
+    for (let i = 0; i < 4; i++) qOpts[i].textContent = labelsByEngine[i];
+  }
   $("accelerateWrap").hidden = flat() || $("engine").value !== "cpu";
   $("cleanPropsBtn").hidden = !isChar || $("engine").value === "base";
   $("charSettings").hidden = !isChar;
@@ -814,11 +834,20 @@ $("cleanPropsBtn").onclick = async () => {
   propOrigCanvas.height = h;
   propOrigCanvas.getContext("2d").drawImage(img, 0, 0, w, h);
   propUndoStack = [];
-  propTool = "erase";
-  $("toolErase").classList.add("on");
-  $("toolRestore").classList.remove("on");
+  setPropTool("erase");
   $("propDialog").showModal();
 };
+window.addEventListener("keydown", (e) => {
+  if (
+    $("propDialog").open &&
+    (e.ctrlKey || e.metaKey) &&
+    e.key.toLowerCase() === "z"
+  ) {
+    e.preventDefault();
+    const prev = propUndoStack.pop();
+    if (prev) propCtx.putImageData(prev, 0, 0);
+  }
+});
 $("propClose").onclick = $("propCancel").onclick = () =>
   $("propDialog").close();
 $("propApply").onclick = () => {
@@ -1528,7 +1557,7 @@ async function follow() {
         sync(s);
         if (j.cancelled) {
           toast("Üretim iptal edildi");
-          return;
+          return true;
         }
         if (j.file) {
           await load(j.file);
@@ -1541,7 +1570,7 @@ async function follow() {
             toast(j.info || "Model hazır");
           }
         }
-        return;
+        return false;
       }
       const sec = Math.floor((Date.now() - j.start) / 1000);
       const pct = Math.max(4, Math.min(99, Number(j.percent) || 10));
@@ -1594,14 +1623,16 @@ async function runSingleJob(overrideImg = null, overrideName = null) {
     preset: $("quality").value,
     high: $("quality").value === "high",
   });
-  await follow();
+  return await follow();
 }
 $("make").onclick = async () => {
-  await runSingleJob();
+  const cancelled = await runSingleJob();
+  if (cancelled) return;
   while (batchQueue.length) {
     const next = batchQueue.shift();
     renderQueue();
-    await runSingleJob(next.src, next.name);
+    const stop = await runSingleJob(next.src, next.name);
+    if (stop) break;
   }
 };
 $("quit").onclick = async () => {
@@ -1611,6 +1642,7 @@ $("quit").onclick = async () => {
   document.body.textContent = "OEMK kapatıldı. Pencereyi kapatabilirsin.";
   window.close();
 };
+settings();
 hardware();
 sync(await api("state"));
 if (!state.gpu && $("engine").value === "gpu") $("engine").value = "cpu";

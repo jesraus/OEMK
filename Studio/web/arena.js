@@ -248,6 +248,7 @@ export function createArena(world, cam, controls) {
   let grounded = true;
   let actionLock = 0;
   let playerHp = 100;
+  let deathTimer = null;
   const keys = new Set();
   const tmpFwd = new T.Vector3();
   const tmpRight = new T.Vector3();
@@ -264,6 +265,10 @@ export function createArena(world, cam, controls) {
   }
 
   function resetActor() {
+    if (deathTimer) {
+      clearTimeout(deathTimer);
+      deathTimer = null;
+    }
     pos.set(0, 0, 0);
     yaw = 0;
     vy = 0;
@@ -271,9 +276,13 @@ export function createArena(world, cam, controls) {
     actionLock = 0;
     playerHp = 100;
     botHp = 100;
+    botHitFlash = 0;
+    botTorso.material = matBotBody;
     botRespawn = 0;
     botTilt = 0;
     botTiltVel = 0;
+    dmgPopTimer = 0;
+    dmgSprite.visible = false;
     drawBotHp();
     if (actor) {
       actor.position.set(basePos.x, basePos.y, basePos.z);
@@ -319,7 +328,9 @@ export function createArena(world, cam, controls) {
       activeClipName = "";
       requestClip("Death", "Hit");
       showDmgPopup("Yenildi!", "#ff5a5a");
-      setTimeout(() => {
+      if (deathTimer) clearTimeout(deathTimer);
+      deathTimer = setTimeout(() => {
+        deathTimer = null;
         playerHp = 100;
         if (enabled) {
           activeClipName = "";
@@ -381,6 +392,12 @@ export function createArena(world, cam, controls) {
 
   function setEnabled(on, modelGroup = null, origPos = null, playFn = null) {
     if (!on) {
+      if (deathTimer) {
+        clearTimeout(deathTimer);
+        deathTimer = null;
+      }
+      botHitFlash = 0;
+      botTorso.material = matBotBody;
       if (enabled && actor) {
         actor.position.copy(basePos);
         actor.rotation.y = 0;
