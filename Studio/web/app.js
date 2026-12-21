@@ -15,7 +15,7 @@ async function api(name, data = {}) {
   });
   const result = await r.json();
   if (!r.ok)
-    throw Error(result.error || "Bağlantı kesildi. OEMK’yi yeniden aç.");
+    throw Error(plainStage(result.error) || "Bağlantı kesildi. OEMK’yi yeniden aç.");
   return result;
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -40,78 +40,55 @@ $("copy").onclick = async () => {
 $("help").onclick = () =>
   dialog(
     "OEMK nasıl kullanılır?",
-    "1. Genel nesne, ev, ekipman veya aksesuar için tek bir görsel seç. Hız / Kalite profiliyle hızlı taslak veya detaylı üretim seçebilirsin. İşlemcide TripoSR, ekran kartında TRELLIS.2 çalışır.\n\n2. Logo veya harfte dış hatlardan kalınlık verilir. Şeffaf PNG en güvenilir girdidir. Yazıyı doğrudan yazabilir veya görsel yükleyebilirsin.\n\n3. Karakterde elinde veya sırtında kılıç, asa, çanta gibi eşyalar varsa üretimden önce 'Görselden el/sırt eşyası çıkar (2D)' ile temizleyebilir ya da 3D aşamada 'Eşya işleme' menüsünden çıkarıp ayrı -Props.glb olarak ayırabilirsin.\n\n4. Önizleme anahtarıyla Orijinal, Uyarlanmış, İskelet ve Eşyalar arasında geç; PNG kaydet ile görüntü al. OEMK tamamen açık kaynaklıdır (MIT Lisansı · github.com/jesraus/OEMK).",
+    "1. Görsel seç\nSol üstten türünü belirle, sade arka planlı bir resim veya hazır model (.glb) seç.\n\n2. Modeli üret\nİşlemci basit bir model, ekran kartı renkli ve ayrıntılı bir model hazırlar. Karma önce taslağı gösterir, ardından son modeli getirir.\n\n3. Küçük kopya hazırla\nSağdaki Oyun kopyası kartından Telefon, Web veya Yakın plan seçip oyuna uygun hafif bir kopya oluştur.\n\n4. İndir veya projeye aktar\nModeli bilgisayarına indir ya da oyun klasörünü seçip tek tıkla projene aktar.",
   );
-$("about").onclick = async () => {
-  const info = await api("about").catch(() => ({
-    name: "OEMK",
-    version: "1.7.0",
-    license: "MIT",
-    repo: "https://github.com/jesraus/OEMK",
-    installDoc: "",
-    sourcesDoc: "",
-  }));
-  dialog(
-    "OEMK " + (info.version || "1.7.0") + " · Tamamen Açık Kaynak",
-    "OEMK (MIT Lisansı) ücretsiz, çevrimdışı çalışan ve tamamen açık kaynaklı yerel 3D üretim atölyesidir.",
-    "",
-    true,
-  );
-  const box = $("analysis");
-  const badge = document.createElement("div");
-  badge.className = "os-badge";
-  badge.textContent =
-    "Açık Kaynak · MIT Lisansı · " + (info.repo || "https://github.com/jesraus/OEMK");
-  box.append(badge);
-
-  const tabs = document.createElement("div");
-  tabs.className = "about-tabs";
-  const content = document.createElement("div");
-  content.className = "about-box";
-
-  const sections = [
-    [
-      "Açık Kaynak & İyileştirmeler",
-      [
-        "OEMK tamamen açık kaynaklıdır (MIT Lisansı) ve tüm kaynak kodu GitHub üzerinde herkesin erişimine açıktır:",
-        "https://github.com/jesraus/OEMK",
-        "",
-        "Hiçbir ücretli bulut API, abonelik veya telemetri kullanmaz. Görsellerin ve 3D modellerin yalnızca kendi bilgisayarında işlenir.",
-        "",
-        "OEMK 1.5 netlik, malzeme stüdyosu ve oyun iyileştirmeleri:",
-        "• Yerel BiRefNet AI Arka Plan Silme: Üretim öncesi arka planı 1024-cascade yerel GPU modeliyle temizleyip görseli doğrulama.",
-        "• Tohum (Seed) + Detay Bağlılığı (Guidance) + Çoklu Aday Üretimi: Tek tıkla 2–3 farklı tohumla aday model üretme.",
-        "• Canlı PBR & Işık Stüdyosu: 4 hazır ışık ortamı, canlı keskinlik/normal/canlılık/roughness/metalness ayarı ve GLB’ye kalıcı kaydetme.",
-        "• Çoklu Format & Oyun Motorları: Tek tıkla OBJ, STL (3D baskı), otomatik LOD1/LOD2 paketi ve Mixamo/Unity Humanoid kemik adları.",
-        "• Canlı WASD Deneme Sahnesi + Silah/Eşya Soketi & 360° Video: Karakterin eline/sırtına canlı eşya takma ve 360° WebM video kaydı.",
-      ].join("\n"),
-    ],
-    [
-      "Nasıl Kurulur?",
-      info.installDoc ||
-        "1. GitHub Releases sayfasından OEMK-Windows.zip indirip kısa bir klasöre (ör. C:\\OEMK) çıkarın.\n2. PowerShell 7 ile klasörde ./Kur.ps1 -SkipGPU -SkipSkin (CPU) veya ./Kur.ps1 (tüm motorlar) çalıştırın.\n3. Kurulum bitince OEMK.exe dosyasına çift tıklayın.\nAyrıntılar kök dizindeki KURULUM.md dosyasındadır.",
-    ],
-    [
-      "Esinlenilen Kaynaklar",
-      info.sourcesDoc ||
-        "OEMK aşağıdaki açık kaynak projelerden güç alır ve esinlenir:\n• Modelado & TripoSR (VAST-AI-Research/TripoSR, alegauss/modelado)\n• Microsoft TRELLIS.2 & trellis.cpp (microsoft/TRELLIS.2, pwilkin/trellis.cpp)\n• SkinTokens CPU (localai-org/skin-tokens.cpp)\n• Blender Rigger (asu37/Rigger)\n• Three.js, glTF-Transform, Meshoptimizer, sharp, d3-contour\nAyrıntılı liste ve lisanslar kök dizindeki KAYNAKLAR.md dosyasındadır.",
-    ],
-  ];
-
-  sections.forEach(([label, text], idx) => {
-    const b = document.createElement("button");
-    b.textContent = label;
-    if (idx === 0) b.classList.add("on");
-    b.onclick = () => {
-      [...tabs.children].forEach((x) => x.classList.remove("on"));
-      b.classList.add("on");
-      content.textContent = text;
-    };
-    tabs.append(b);
-  });
-  content.textContent = sections[0][1];
-  box.append(tabs, content);
+function item(parent,tag,text,cls=""){
+ const el=document.createElement(tag);el.className=cls;el.textContent=text;parent.append(el);return el;
+}
+$("about").onclick=async()=>{
+ dialog("Destek ve güvenlik","OEMK 1.0  ·  Hesap gerekmez. Modeller bu bilgisayarda hazırlanır.","",true);
+ const box=$("analysis");
+ function link(label,url){
+   const a=item(box,"a",label,"external");a.href=url;a.target="_blank";a.rel="noopener noreferrer";
+ }
+ link("İletişim ve destek  ·  @nuveworks ↗","https://www.instagram.com/nuveworks/");
+ item(box,"h3","Nasıl kontrol edebilirim?");
+ item(box,"p","Bu paket OEMK.cmd ve imzalı Node.js ile açılır. Özel EXE denemesi VirusTotal uyarıları nedeniyle pakete alınmadı. Raporların hangi dosyaya ait olduğunu GitHub sayfasından kontrol edebilirsin.");
+ link("Güvenlik kontrolleri ve VirusTotal ↗","https://github.com/jesraus/OEMK/blob/main/GUVENLIK.md");
+ try{
+ const v=await api("verify");
+ item(box,"p","OEMK.cmd · SHA-256  "+v.sha,"digest");
+ item(box,"p","Şu anda "+v.freeGB+" GB boş bellek var. Karma daha çok bellek kullanır. Bilgisayar yavaşlarsa tek seçenekle devam et.");
+ }catch{}
+ link("Kaynak kodu ve lisanslar ↗","https://github.com/jesraus/OEMK");
 };
+const engineNames={cpu:"İşlemci tabanlı",gpu:"Ekran kartı tabanlı",hybrid:"Karma",base:"Hazır modeli kullan"};
+function recommendation(){
+ const h=machine,ram=h.installed||h.ram||0;
+ if (!state.cpu&&!state.gpu)return ["cpu","İşlemci için yaklaşık 2 GB gerekir. Hazır modeller, logo ve yazı hemen çalışır."];
+ const fits=state.gpu && h.gpu && h.vram>=7.5 && h.vfree>=5;
+ if(fits && state.cpu && h.cores>=8 && ram>=24 && h.free>=10)
+   return ["hybrid","İki işi birlikte yapmak için yeterli boş bellek var."];
+ if(fits && ram>=14 && h.free>=3)return ["gpu","Ekran kartın ayrıntılı yüzeylere uygun."];
+ if(state.cpu)return ["cpu",h.free<3?"Boş bellek az. Önce açık uygulamaları azalt.":"İşlemciyle basit bir taslak hazırlayabilirsin."];
+ return ["gpu","Yalnızca ekran kartı seçeneği kurulu. Önce hızlı önizlemeyi dene."];
+}
+let userChoice=false;
+function chooseEngine(key){
+ if(flat())chooseKind("object");
+ userChoice=true;$("engine").value=key;settings();
+}
+$("engine").addEventListener("change",()=>userChoice=true);
+$("recommend").onclick=()=>chooseEngine(recommendation()[0]);
+function showRecommendation(){
+ const [key,why]=recommendation();
+ const btn=$("recommend");
+ btn.hidden=flat();btn.textContent=scanning?"Bilgisayar inceleniyor…":"Öneri  ·  "+engineNames[key];btn.title=why;
+ if(!scanning&&!flat()&&!userChoice&&!custom&&$("engine").value!=="base"&&!state.job?.busy&&$("engine").value!==key){
+   $("engine").value=key;settings();
+ }
+}
+
 let toastId;
 function toast(text) {
   $("toast").textContent = text;
@@ -139,29 +116,47 @@ function fit(index) {
         0.45 * rate(ram, index === 3 ? 16 : 8);
   return "%" + Math.round(100 * score);
 }
+function plainStage(text) {
+  if (!text) return "";
+  return String(text).replace(/TripoSR|TRELLIS\.2|SkinTokens|BiRefNet|DINOv3/gi,"").replace(/^\s*·\s*/,"")
+    .replace(/\bGPU\s+PBR\b/gi, "Ekran kartı ayrıntılı")
+    .replace(/\bCPU\s+önizleme(si)?\b/gi, "İşlemci taslağı")
+    .replace(/\bPBR\b/g, "yüzey dokusu")
+    .replace(/\bGPU\b/g, "Ekran kartı")
+    .replace(/\bCPU\b/g, "İşlemci")
+    .replace(/\b3D\s+model/gi, "model")
+    .replace(/\b3D\s+üretim/gi, "model üretimi")
+    .replace(/\bGLB\b/g, "model dosyası");
+}
 function info() {
+  showRecommendation();
   const hw = machine;
   $("machine").textContent = hw.cpu
     ? [
         hw.cpu.split(" with")[0],
         hw.cores + " çekirdek",
-        (hw.installed || Math.round(hw.ram)) + " GB RAM",
-        (hw.gpu || "GPU yok")
+        (hw.installed || Math.round(hw.ram)) + " GB bellek",
+        (hw.gpu || "Ekran kartı yok")
           .replace("NVIDIA GeForce ", "")
           .replace(" Laptop GPU", "") +
-          " · " +
-          hw.vram +
-          " GB",
+          (hw.gpu ? " · " + hw.vram + " GB" : ""),
       ].join("    /    ")
-    : scanning?"Donanım taranıyor…":"Donanım bilgisi alınamadı · Tekrar tara";
+    : scanning
+      ? "Bilgisayar inceleniyor…"
+      : "Bilgisayar bilgisi alınamadı · Tekrar dene";
   $("rating").textContent = flat()
-    ? "Kontur · CPU · " + (typed ? "Doğrudan yazı" : "Görselden şekil")
-    : "Kaynak netliği %" +
+    ? "Dış çizgi · İşlemci · " + (typed ? "Yazıdan" : "Görselden")
+    : "Görsel netliği %" +
       sharp +
       "   ·   " +
       ($("engine").value === "base"
-        ? "Yerel GLB"
-        : "Uyum " + fit($("engine").value === "gpu" ? 1 : 0));
+        ? "Hazır model"
+        : "Uyum " +
+          fit(
+            $("engine").value === "gpu" || $("engine").value === "hybrid"
+              ? 1
+              : 0,
+          ));
 }
 function measure() {
   const img = $("preview"),
@@ -207,110 +202,46 @@ $("machine").onclick = async () => {
     h.cpu
       ? [
           h.os,
-          h.cpu,
+          "İşlemci: " + h.cpu,
           h.cores + " çekirdek · " + h.threads + " iş parçacığı",
-          h.gpu || "NVIDIA bulunamadı",
-          h.vram + " GB VRAM · " + h.vfree + " GB boş",
-          h.ram + " GB kullanılabilir RAM · " + h.free + " GB boş",
-          h.disk + " GB boş disk alanı",
-          "Bu bilgiler yerel olarak okunur.",
+          "Ekran kartı: " + (h.gpu || "Uygun ekran kartı bulunamadı"),
+          h.vram + " GB ekran kartı belleği (VRAM) · " + h.vfree + " GB boş",
+          h.ram + " GB sistem belleği (RAM) · " + h.free + " GB boş",
+          h.disk + " GB boş depolama alanı",
+          "Bu bilgiler yalnızca bilgisayarında okunur.",
         ].join("\n")
-      : "Donanım okunamadı. Windows donanım sorgusunu kontrol et.",
+      : "Bilgisayar bilgisi okunamadı. Tekrar deneyebilirsin.",
   );
 };
-function compare() {
-  dialog(
-    "Motorları karşılaştır",
-    flat()
-      ? "Kontur, harfleri ve logo sınırlarını izler. Bu modda fotoğraf netliği puanlanmaz."
-      : "Kaynak görsel netlik puanı  %" +
-          sharp +
-          "  ·  Sonuç kalitesi ancak üretimden sonra görülebilir.",
-    "",
-    true,
-  );
-  const box = $("analysis"),
-    row = (text, tag = "p") => {
-      let p = document.createElement(tag);
-      p.textContent = text;
-      box.append(p);
-      return p;
-    };
-  const samples = row("", "div");
-  samples.className = "samples";
-  for (const [id, label] of [
-    ["cpu", "TripoSR · 27,8 sn\n24.000 üçgen"],
-    ["gpu", "TRELLIS.2 · 102,2 sn\n35.996 üçgen"],
-  ]) {
-    const entry = document.createElement("div"),
-      im = new Image(),
-      caption = document.createElement("span");
-    im.src = "/" + id + ".png";
-    caption.textContent = label;
-    entry.append(im, caption);
-    samples.append(entry);
-  }
-  row(
-    "Atlas örneği • Ryzen 9 8940HX ve RTX 5060 Laptop üzerinde ham üretim süreleri ve sadeleştirilmiş sonuçlar.",
-  );
-  row("Logo ve harf · CPU kontur motoru", "h3");
-  row(
-    "Düz görsele kalınlık verir. Geometri ve iç boşluklar görselin maskesinden çıkarılır. Model ağırlığı gerektirmez.",
-  );
-  const list = [
-    [
-      "TripoSR",
-      "İşlemci ağırlıklı",
-      "256 / 384",
-      "Köşe renkleri",
-      "cpu",
-      state.cpu,
-    ],
-    ["TRELLIS.2", "GPU ve RAM", "1024 · 2K/4K", "PBR + Normal", "gpu", state.gpu],
-    ["OEMK İnsansı", "İşlemci · hafif", "19 kemik", "10 hareket", "human", true],
-    [
-      "SkinTokens",
-      "İşlemci ve RAM",
-      "Otomatik",
-      "İskelet · deneysel",
-      "skin",
-      state.skin,
-    ],
-  ];
-  list.forEach(([name, load, level, desc, val, ok], i) => {
-    if (i === 0 || i === 2)
-      row(i === 0 ? "Görselden modele" : "İskelet ve animasyon", "h3");
-    const div = row("", "div");
-    div.className = "compare";
-    [name, load + "\nUyum " + fit(i), level, desc].forEach((s, j) => {
-      const a = document.createElement(j === 0 ? "b" : "span");
-      a.textContent = s;
-      div.append(a);
-    });
-    const b = document.createElement("button");
-    b.disabled = !ok;
-    b.textContent = ok ? "Seç" : "Eksik";
-    b.onclick = () => {
-      if (i >= 2) chooseKind("character");
-      else if (flat()) chooseKind("object");
-      $(i < 2 ? "engine" : "mode").value = val;
-      settings();
-      $("dialog").close();
-    };
-    div.append(b);
-  });
-  row(
-    "Her yol GLB ile Three.js ve Blender’a aktarılır. " +
-      (state.blender ? "Blender " + state.blender : "Kurulu Blender") +
-      " ve Rigger ile .blend dosyası oluşturabilirsin.",
-  );
-  row(
-    "Uyum tahmini, başarı olasılığı değildir. OEMK hedefleri işlemci ve RAM için 4 çekirdek / 8 GB, SkinTokens için 8 çekirdek / 16 GB (%55 / %45). TRELLIS için 8 GB VRAM / 16 GB RAM (%65 / %35). Her bileşen en çok %100 sayılır. Boş bellek anlık değişir.",
-  );
-  row(
-    "Netlik, görselin 420 px örneğindeki kenar kontrastından hesaplanan 0–100 arası göreli puandır. Detaylı desenler puanı artırabilir.",
-  );
+function compare(){
+ const [best,why]=recommendation();
+ dialog("Modelleri karşılaştır","Öneri  ·  "+engineNames[best]+"   —   "+why,"",true);
+ const box=$("analysis");
+ item(box,"p","Aynı robot görselinden üretilen iki örnek. Üç boyutlu hâlini görmek için resme dokun.");
+ const list=item(box,"div","","proofGrid");
+ for(const [key,file,description] of [
+  ["cpu","Atlas.glb","Hızlı bir taslak için. Renkler ve şekiller daha sade."],
+  ["gpu","Atlas-Pro.glb","Küçük ayrıntılar, ışık ve yüzey desenleri için."]]){
+   const card=item(list,"div","","proof");
+   const pic=item(card,"button","","modelSample");
+   const im=new Image(); im.src="/"+key+".png";im.alt=engineNames[key]+" ile robotu aç";pic.append(im);
+   pic.onclick=()=>{ $("dialog").close();load(file); };
+   item(card,"strong",engineNames[key]);
+   item(card,"p",description);
+   item(card,"small","Uyum "+fit(key==="cpu"?0:1)+"   ·   "+(key==="cpu"?"24.000 üçgen":"35.996 üçgen"));
+   const b=item(card,"button",state[key]?"Bu yöntemi seç":"Kurulu değil","pickPlan");b.disabled=!state[key];
+   b.onclick=()=>{chooseEngine(key);$("dialog").close()};
+ }
+ const karma=item(box,"div","","karma");
+ item(karma,"strong","Karma");
+ item(karma,"p","İşlemci ilk taslağı gösterir. Ekran kartı aynı anda ayrıntılı sonucu hazırlar. Daha çok bellek kullanır.");
+ const k=item(karma,"button",state.hybrid?"Karma seç":"İki seçenek de kurulu olmalı","pickPlan");
+ k.disabled=!state.hybrid;k.onclick=()=>{chooseEngine("hybrid");$("dialog").close()};
+ item(box,"p","Uyum, bilgisayarın gücüne göre bir tahmindir. Netlik, seçtiğin resimdeki kenarları ölçer. İkisi de sonuç kalitesini garanti etmez.");
+ const more=item(box,"details","");item(more,"summary","İskelet, logo ve yazı nasıl çalışır?");
+ item(more,"p","Karakterde hareketli seçeneği kemik ve hareket ekler. Otomatik iskelet seçeneği yalnız kemikleri tahmin eder. Logo ve yazı için işlemci düz şekle kalınlık verir.");
 }
+
 $("compare").onclick = compare;
 
 function flat() {
@@ -402,81 +333,94 @@ function settings() {
     flat() || (isChar && ["original", "skeleton"].includes(m));
   $("qualityLabel").hidden = flat() || $("engine").value === "base";
   const qOpts = $("quality").options;
-  if (qOpts.length >= 4) {
-    const labelsByEngine =
-      $("engine").value === "cpu"
-        ? [
-            "Turbo · 192 (~10 sn)",
-            "Hızlı · 256 (~18 sn)",
-            "Yüksek · 320 keskin (~30 sn)",
-            "Ultra · 384 maksimum (~45 sn)",
-          ]
-        : [
-            "Turbo · 512 / 1K (~25 sn)",
-            "Hızlı PBR · 512 / 2K + Normal (~45 sn)",
-            "Yüksek · 1024 / 2K Netlik (~2 dk)",
-            "Ultra · 1024 + 4K xatlas (~5 dk)",
-          ];
-    for (let i = 0; i < 4; i++) qOpts[i].textContent = labelsByEngine[i];
+  const qLabels = {
+    fast: "Taslak",
+    normal: "Dengeli",
+    high: "Ayrıntılı",
+    ultra: "En ayrıntılı",
+  };
+  for (const opt of qOpts) {
+    if (qLabels[opt.value]) opt.textContent = qLabels[opt.value];
   }
   const eng = $("engine").value;
   const engMissing =
     !flat() &&
-    ((eng === "gpu" && !state.gpu) || (eng === "cpu" && !state.cpu));
+    ((eng === "gpu" && !state.gpu) ||
+      (eng === "cpu" && !state.cpu) ||
+      (eng === "hybrid" && !(state.gpu && state.cpu)));
   $("setupNotice").hidden = !engMissing;
+  $("runSetupCpu").hidden=!!state.cpu||eng!=="cpu"; $("runSetupGpu").hidden=!!state.gpu||eng!=="gpu";
+  const engineNotes = {
+    cpu: "İşlemci basit bir model hazırlar. Güçlü ekran kartı gerekmez.",
+    gpu: "Ekran kartı renkleri ve küçük ayrıntıları işler.",
+    hybrid:
+      "İşlemci taslağı gösterir. Ekran kartı aynı anda ayrıntılı modeli hazırlar.",
+    base: "Yeni model üretmez. Seçili hazır modeli düzenler veya dönüştürür.",
+  };
+  $("hybridBadge").hidden = flat();
+  $("hybridBadge").textContent = engineNotes[eng] || "";
   if (engMissing) {
     $("setupText").textContent =
       !state.gpu && !state.cpu
-        ? "Görselden 3D motorları (TRELLIS.2 / TripoSR) henüz kurulu değil. Logo/Yazı ve hazır GLB işlemleri doğrudan çalışır."
+        ? "Resimden model yapmak için seçtiğin dosyaları bir defa indir. Logo, yazı ve hazır modeller indirmeden çalışır."
         : eng === "gpu"
-          ? "TRELLIS.2 GPU motoru henüz kurulu değil. Kurulum.bat ile kurabilir veya TripoSR CPU seçebilirsin."
-          : "TripoSR CPU motoru henüz kurulu değil. Kurulum.bat ile kurabilir veya TRELLIS.2 GPU seçebilirsin.";
+          ? "Ekran kartı motoru kurulu değil. Aşağıdan kurabilir veya İşlemci tabanlı seçebilirsin."
+          : eng === "cpu"
+            ? "İşlemci motoru kurulu değil. Aşağıdan kurabilir veya Ekran kartı tabanlı seçebilirsin."
+            : "Karma için hem işlemci hem ekran kartı motoru kurulu olmalı.";
   }
   $("accelerateWrap").hidden = flat() || eng !== "cpu";
-  $("trellisTune").hidden = flat() || $("engine").value !== "gpu";
+  $("trellisTune").hidden = flat() || !["gpu", "hybrid"].includes(eng);
   $("bgRemoveBtn").hidden =
     flat() || $("engine").value === "base" || !state.birefnet;
   $("cleanPropsBtn").hidden = !isChar || $("engine").value === "base";
   $("charSettings").hidden = !isChar;
+  if ($("charAdvanced")) $("charAdvanced").hidden = !isChar;
   $("propLockLabel").hidden =
     !isChar || !["both", "human", "skeleton", "original"].includes(m);
   const charDescriptions = {
-    both: "Orijinal ham GLB, uyarlanmış 10 hareketli rig ve ayrı iskelet GLB birlikte üretilir; eşya ayırma seçilirse -Props.glb de çıkarılır.",
+    both: "Ham model, 10 hareketli karakter ve ayrı iskelet birlikte hazırlanır. Eşya ayırma açıksa eşyalar da ayrı dosya olarak kaydedilir.",
     human:
-      "Gövde ekseni ve eklemler ayrı hesaplanır; poz açısı telafisiyle 10 hareket eklenir. El/sırt eşyalarını kilitleyebilir, çıkarabilir veya ayırabilirsin.",
+      "Karaktere 10 hazır hareket eklenir. El veya sırt eşyalarını sabitleyebilir, çıkarabilir veya ayrı dosya yapabilirsin.",
     skeleton:
-      "Gerçek kemik hiyerarşisi ve 10 hareket ayrı GLB olarak çıkarılır. Mevcut iskeletli GLB’de orijinal rig ve animasyonlar korunur.",
+      "Yalnızca hareketli iskelet ayrı dosya olarak hazırlanır. Hazır iskeletli modellerde mevcut hareketler korunur.",
     original:
-      "Model sadeleştirme ve rig uygulanmadan ham orijinal GLB olarak kaydedilir; dilersen el/sırt eşyaları ayrılabilir.",
-    skin: "Deneysel otomatik iskelet (--postprocess açık). Hazır hareket yok, UV dokuları kaybolabilir.",
+      "Model değiştirilmeden ham haliyle kaydedilir; istersen el veya sırt eşyaları ayrılabilir.",
+    skin: "Deneysel otomatik iskelet çıkarır. Hazır hareket eklenmez, yüzey renkleri değişebilir.",
   };
   const descriptions = {
-    object: "Nesneyi tek başına, sade bir fonda göster.",
+    object: "Tek bir nesne seç. Arka plan sade olmalı.",
     building:
-      "Çatı ve iki cepheyi gösteren hafif üst açı kullan. İç mekân tahmin edilmez.",
-    gear: "Ekipmanın tamamı kadrajda olsun. Sap ve uçları görünür tut.",
-    accessory: "Küçük parçalar için yakın çekim ve zıt renkli fon kullan.",
-    logo: "CPU ile kontura kalınlık verilir. Şeffaf PNG veya düz zemin önerilir.",
-    text: "Yaz veya harf görseli yükle. Kalınlık uzun kenara göre belirlenir.",
+      "Çatı ve iki duvarı görünen hafif üst açı kullan. İç mekân üretilmez.",
+    gear: "Ekipmanın tamamı kadrajda olsun. Sap ve uç kısımlar görünür kalsın.",
+    accessory: "Küçük parçalar için yakın çekim ve zıt renkli arka plan kullan.",
+    logo: "İşlemci dış çizgiye kalınlık verir. Şeffaf resim (PNG) veya düz zemin önerilir.",
+    text: "Yazını yaz ya da harf resmi yükle. Kalınlık uzun kenara göre ayarlanır.",
     character: charDescriptions[m] || charDescriptions.both,
   };
   $("hint").textContent = descriptions[k];
-  $("make").textContent = flat()
-    ? "✦  Kalınlık ver ve üret"
+  $("make").textContent = engMissing ? "Gerekli dosyaları indir" : flat()
+    ? "Kalınlık ver ve üret"
     : $("engine").value === "base"
-      ? "Açık modeli işle"
-      : "✦  Model üret";
+      ? "Hazır modeli işle"
+      : "Model üret";
   info();
 }
 $("engine").onchange = $("mode").onchange = $("propLock").onchange = settings;
-$("runSetupCpu").onclick = async () => {
-  await api("setup", { mode: "cpu" });
-  toast("CPU (TripoSR) kurulum penceresi açıldı · Bitince sayfayı yenile");
-};
-$("runSetupGpu").onclick = async () => {
-  await api("setup", { mode: "gpu" });
-  toast("GPU (TRELLIS.2) kurulum penceresi açıldı · Bitince sayfayı yenile");
-};
+async function getEngine(mode){
+ const gpu=mode==="gpu";
+ if(isAppBusy())return;
+ if(gpu && !machine.gpu && !scanning)throw Error("Uyumlu NVIDIA ekran kartı bulunamadı. İşlemci tabanlı seçeneği kullan.");
+ const size=gpu?"yaklaşık 17 GB":"yaklaşık 2 GB";
+ if(!confirm((gpu?"Ekran kartı":"İşlemci")+" için "+size+" indirilecek. "+(gpu?"Uyumlu NVIDIA ekran kartı gerekir.":"İşlemci aracı kullanıcı hesabında hazırlanır.")+" Devam edilsin mi?"))return;
+ userChoice=true;
+ const r=await api("setup",{mode});
+ if(!r.ready&&await follow())return;
+ sync(await api("state"));
+ $("engine").value=mode; settings();toast("Hazır. Model üretebilirsin.");
+}
+$("runSetupCpu").onclick=()=>getEngine("cpu");
+$("runSetupGpu").onclick=()=>getEngine("gpu");
 $("randSeed").onclick = () => {
   $("seed").value = String(Math.floor(100000 + Math.random() * 899999));
 };
@@ -484,7 +428,7 @@ $("bgRemoveBtn").onclick = async () => {
   const btn = $("bgRemoveBtn");
   btn.disabled = true;
   const oldTxt = btn.textContent;
-  btn.textContent = "⏳ BiRefNet arka planı siliyor…";
+  btn.textContent = "Arka plan siliniyor…";
   try {
     let image = $("preview").src;
     if (!image.startsWith("data:")) {
@@ -496,10 +440,8 @@ $("bgRemoveBtn").onclick = async () => {
     const curName = $("name").value.trim() || "Model";
     custom = { src: r.image, name: curName };
     $("preview").src = r.image;
-    $("example").textContent = "AI arka planı silindi";
-    toast(
-      "BiRefNet arka planı sildi (" + (r.elapsedMs / 1000).toFixed(1) + " sn)",
-    );
+    $("example").textContent = "Arka plan temizlendi";
+    toast("Arka plan temizlendi");
     settings();
   } finally {
     btn.disabled = false;
@@ -541,7 +483,10 @@ $("clearQueue").onclick = () => {
 
 async function importGlbFile(f) {
   if (f.size > 60 * 1024 ** 2)
-    return dialog("GLB yükle", "En fazla 60 MB boyutunda GLB yüklenebilir.");
+    return dialog(
+      "Hazır model yükle",
+      "En fazla 60 MB boyutunda hazır model (.glb) yüklenebilir.",
+    );
   const r = await fetch("/api/import", {
     method: "POST",
     headers: {
@@ -552,14 +497,14 @@ async function importGlbFile(f) {
     body: await f.arrayBuffer(),
   });
   const res = await r.json();
-  if (!r.ok) throw Error(res.error || "GLB yüklenemedi.");
+  if (!r.ok) throw Error(res.error || "Hazır model yüklenemedi.");
   sync(await api("state"));
   await load(res.file);
   $("engine").value = "base";
   $("name").value = res.file.replace(/\.glb$/i, "");
-  $("example").textContent = "GLB · " + res.file.slice(0, 20);
+  $("example").textContent = "Hazır model · " + res.file.slice(0, 20);
   settings();
-  toast("GLB arşive eklendi · Şimdi işleyebilirsin");
+  toast("Hazır model arşive eklendi · Şimdi düzenleyebilirsin");
 }
 
 async function prepareImageFile(f) {
@@ -569,7 +514,9 @@ async function prepareImageFile(f) {
     ) ||
     f.size > 16 * 1024 ** 2
   )
-    throw Error("En fazla 16 MB boyutunda PNG, JPG, WebP, SVG veya GLB seç.");
+    throw Error(
+      "En fazla 16 MB boyutunda resim (PNG, JPG, WebP, SVG) veya hazır model (.glb) seç.",
+    );
   let src = await read(f);
   const test = new Image();
   test.src = src;
@@ -603,7 +550,7 @@ async function upload(fileOrList) {
   cleanedImage = false;
   custom = { src: prep.src, name: prep.name };
   $("preview").src = prep.src;
-  $("label").textContent = "Görsel / GLB değiştir";
+  $("label").textContent = "Görsel veya model değiştir";
   $("example").textContent = prep.orig.slice(0, 22);
   $("name").value = prep.name;
   if ($("engine").value === "base")
@@ -910,9 +857,9 @@ $("propApply").onclick = () => {
   const curName = $("name").value.trim() || "Karakter";
   custom = { src: dataUrl, name: curName };
   $("preview").src = dataUrl;
-  $("example").textContent = "Eşyası temizlenmiş (2D)";
+  $("example").textContent = "Eşyası temizlendi";
   $("propDialog").close();
-  toast("Temizlenmiş görsel uygulandı (3D üretimde kullanılacak)");
+  toast("Temizlenmiş görsel uygulandı");
   settings();
 };
 const view = $("view"),
@@ -1030,7 +977,7 @@ $("savePbr").onclick = async () => {
   const btn = $("savePbr");
   btn.disabled = true;
   const old = btn.textContent;
-  btn.textContent = "⏳ PBR doku & normal haritası yazılıyor…";
+  btn.textContent = "Kaydediliyor…";
   try {
     const r = await api("retexture", {
       file: selected,
@@ -1045,7 +992,7 @@ $("savePbr").onclick = async () => {
     });
     sync(await api("state"));
     await load(r.file);
-    toast("Yeni PBR GLB kaydedildi: " + r.file);
+    toast("Yeni yüzey ayarlarıyla kaydedildi: " + r.file);
   } finally {
     btn.disabled = false;
     btn.textContent = old;
@@ -1120,7 +1067,7 @@ function setArenaMode(on) {
   $("arenaHud").hidden = !next;
   if (next) {
     refreshArenaProps();
-    $("arenaAttach").textContent = arena.hasProp() ? "✕ Çıkar" : "⚔ Tak";
+    $("arenaAttach").textContent = arena.hasProp() ? "Çıkar" : "Tak";
   }
   if (!next) reset();
 }
@@ -1153,12 +1100,12 @@ $("arenaPropScale").oninput = () =>
 $("arenaAttach").onclick = async () => {
   if (arena.hasProp()) {
     arena.detachProp();
-    $("arenaAttach").textContent = "⚔ Tak";
+    $("arenaAttach").textContent = "Tak";
     toast("Eşya çıkarıldı");
     return;
   }
   const propFile = $("arenaPropSel").value;
-  if (!propFile) return toast("Takılacak bir GLB seç");
+  if (!propFile) return toast("Takılacak bir model seç");
   const buf = await (await fetch("/assets/" + propFile)).arrayBuffer();
   const gltf = await new GLTFLoader().parseAsync(buf, "");
   const ok = arena.attachPropScene(
@@ -1167,14 +1114,14 @@ $("arenaAttach").onclick = async () => {
     (+$("arenaPropScale").value || 100) / 100,
   );
   if (ok) {
-    $("arenaAttach").textContent = "✕ Çıkar";
+    $("arenaAttach").textContent = "Çıkar";
     toast(propFile.replace(/\.glb$/i, "") + " karaktere takıldı");
   }
 };
 
 function applyTheme(dark) {
   document.documentElement.classList.toggle("dark", dark);
-  $("theme").textContent = dark ? "☀ Açık mod" : "☾ Karanlık mod";
+  $("theme").textContent = dark ? "Açık mod" : "Karanlık mod";
   $("theme").setAttribute("aria-pressed", String(dark));
   grid.material.opacity = dark ? 0.14 : 0.22;
 }
@@ -1256,8 +1203,8 @@ $("snap").onclick = () => {
     grad.addColorStop(1, "#06090d");
   } else {
     grad.addColorStop(0, "#ffffff");
-    grad.addColorStop(0.42, "#e1faff");
-    grad.addColorStop(1, "#a5d9ff");
+    grad.addColorStop(0.48, "#effcf9");
+    grad.addColorStop(1, "#e4e9ff");
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, out.width, out.height);
@@ -1267,7 +1214,7 @@ $("snap").onclick = () => {
   a.download =
     (selected ? selected.replace(/\.glb$/i, "") : "OEMK") + "-onizleme.png";
   a.click();
-  toast("PNG görüntüsü kaydedildi");
+  toast("Görünüm resim (PNG) olarak kaydedildi");
 };
 let recording360 = false;
 $("record360").onclick = async () => {
@@ -1278,7 +1225,7 @@ $("record360").onclick = async () => {
   recording360 = true;
   const btn = $("record360");
   btn.classList.add("on");
-  btn.textContent = "⏺ Kayıt…";
+  btn.textContent = "Kaydediliyor…";
   const wasAuto = controls.autoRotate;
   const prevSpeed = controls.autoRotateSpeed;
   const startPos = cam.position.clone();
@@ -1329,7 +1276,7 @@ $("record360").onclick = async () => {
     a.download = (selected ? selected.replace(/\.glb$/i, "") : "OEMK") + "-360.webm";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    toast("360° WebM vitrin videosu kaydedildi");
+    toast("360° dönen video (WebM) kaydedildi");
   } finally {
     cam.position.copy(startPos);
     controls.target.copy(startTgt);
@@ -1338,7 +1285,7 @@ $("record360").onclick = async () => {
     controls.update();
     recording360 = false;
     btn.classList.remove("on");
-    btn.textContent = "🎬 360°";
+    btn.textContent = "360° video";
   }
 };
 function resolveVariants(name) {
@@ -1425,19 +1372,19 @@ function updateVariantUI(name) {
   }
   const tag = $("variantTag");
   if (name.endsWith("-Props.glb")) {
-    tag.textContent = "Aktif çıktı · Ayrılmış El/Sırt Eşyaları (-Props.glb)";
+    tag.textContent = "Seçili sürüm · Ayrılmış el/sırt eşyaları";
     tag.hidden = false;
   } else if (currentIsSkeletonOnly || name.endsWith("-Skeleton.glb")) {
-    tag.textContent = "Aktif çıktı · Sadece İskelet (ayrı GLB)";
+    tag.textContent = "Seçili sürüm · Yalnızca iskelet";
     tag.hidden = false;
   } else if (name.endsWith("-Original.glb") || name.endsWith("-Base.glb")) {
-    tag.textContent = "Aktif çıktı · Orijinal (değiştirilmemiş GLB)";
+    tag.textContent = "Seçili sürüm · Ham model (değiştirilmemiş)";
     tag.hidden = false;
   } else if (bonesOnlyPreview) {
-    tag.textContent = "Önizleme · Kemik görünümü (rigli GLB)";
+    tag.textContent = "Önizleme · Kemik görünümü";
     tag.hidden = false;
   } else if (currentHasBones) {
-    tag.textContent = "Aktif çıktı · Uyarlanmış Rig + Hareket";
+    tag.textContent = "Seçili sürüm · Hareketli karakter";
     tag.hidden = false;
   } else {
     tag.hidden = true;
@@ -1518,18 +1465,69 @@ function play(i) {
   [...$("clips").children].forEach((b, k) => b.classList.toggle("on", k === i));
 }
 const labels = {
-  "Ev.glb": "Sahil evi · TRELLIS.2",
+  "Ev.glb": "Sahil evi · Ekran kartı",
   "OEMK.glb": "OEMK · Logo",
   "Yazi.glb": "OEMK · Harfler",
-  "Atlas-Mobile.glb": "Atlas · Mobil",
-  "Atlas-Pro.glb": "Atlas · TRELLIS.2",
-  "Atlas.glb": "Atlas · TripoSR",
-  "Atlas-SkinTokens.glb": "Atlas · SkinTokens",
-  "Atlas-TRELLIS.glb": "Atlas · GPU ham",
-  "Atlas-CPU.glb": "Atlas · CPU ham",
+  "Atlas-Mobile.glb": "Atlas · Telefon",
+  "Atlas-Pro.glb": "Atlas · Ekran kartı",
+  "Atlas.glb": "Atlas · İşlemci",
+  "Atlas-SkinTokens.glb": "Atlas · Otomatik iskelet",
+  "Atlas-TRELLIS.glb": "Atlas · Ekran kartı ham",
+  "Atlas-CPU.glb": "Atlas · İşlemci ham",
   "Atlas-Light.glb": "Atlas · Hafif",
   "Atlas-PBR.glb": "Atlas · Dokulu",
 };
+const neutral=new T.MeshStandardMaterial({color:0xe1e9ed,roughness:0.77,metalness:0.03});
+const surfaces=new WeakMap();
+function displaySurface(clay){
+ current?.traverse(o=>{
+  if(!o.isMesh)return;
+  if(!surfaces.has(o))surfaces.set(o,o.material);
+  o.material=clay?neutral:surfaces.get(o);
+ });
+ toggle("clay",clay);toggle("surface",!clay);
+}
+$("surface").onclick=()=>displaySurface(false);
+$("clay").onclick=()=>displaySurface(true);
+$("expandView").onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else view.requestFullscreen()};
+const thumbs=new Map();
+function rememberView(name){
+ requestAnimationFrame(()=>{
+   if(selected!==name || !current)return;
+   try{
+    renderer.render(world,cam);
+    const src=renderer.domElement,side=Math.min(src.width,src.height);
+    if(side<1)return;
+    const card=document.createElement("canvas");card.width=card.height=176;
+    card.getContext("2d").drawImage(src,(src.width-side)/2,(src.height-side)/2,side,side,0,0,176,176);
+    if(thumbs.size>=48)thumbs.delete(thumbs.keys().next().value);
+    thumbs.set(name,card.toDataURL("image/webp",0.84));
+   }catch{}
+ });
+}
+$("gallery").onclick=()=>{
+ dialog("Modellerim","Önizlemek için bir model seç.","",true);
+ const box=$("analysis"),q=item(box,"input","","findModel"),list=item(box,"div","","assetGrid");
+ q.placeholder="Model ara";q.type="search";
+ const pics={"Ev.glb":"/assets/Ev.png","Atlas-Pro.glb":"/gpu.png","Atlas.glb":"/cpu.png","OEMK.glb":"/OEMK.png"};
+ const files=[...new Set([selected,"Ev.glb","Atlas.glb","Atlas-Pro.glb","OEMK.glb",...state.files])].filter(f=>state.files.includes(f));
+ function populate(){
+  list.replaceChildren();
+  for(const name of files){
+   const label=labels[name]||name.slice(0,-4);
+   if(!label.toLocaleLowerCase("tr").includes(q.value.toLocaleLowerCase("tr")))continue;
+   const btn=item(list,"button","","assetTile");btn.title=label;
+   const src=thumbs.get(name)||pics[name];
+   if(src){const im=new Image();im.src=src;im.alt="";btn.append(im)}
+   else item(btn,"span",name==="Yazi.glb"?"OEMK":"◇","tileBlank");
+   item(btn,"span",label);
+   btn.onclick=()=>{$("dialog").close();load(name)};
+  }
+  if(!list.children.length)item(list,"p","Eşleşen model yok.");
+ }
+ q.oninput=populate;populate();q.focus();
+};
+
 async function load(name) {
   const id = ++loadId,
     url = "/assets/" + name;
@@ -1539,6 +1537,7 @@ async function load(name) {
     res = await new GLTFLoader().parseAsync(buf, "");
   if (id !== loadId) return;
   if (current) {
+    displaySurface(false);
     world.remove(current);
     current.traverse((o) => {
       if (o.isMesh) {
@@ -1562,6 +1561,13 @@ async function load(name) {
     helper = null;
   }
   selected = name;
+  if (
+    gameCopyState &&
+    name !== gameCopyState.origFile &&
+    name !== gameCopyState.copyFile
+  ) {
+    gameCopyState = null;
+  }
   bonesOnlyPreview = false;
   if (arena.isEnabled()) setArenaMode(false);
   current = new T.Group();
@@ -1663,7 +1669,7 @@ async function load(name) {
       ? "İskelet hazır · Hareket eklenmedi"
       : "Sabit model";
   else play(0);
-  $("title").textContent = labels[name] || name.replace(/\.glb$/i, "");
+  $("title").textContent = labels[name] || name.replace(/\.glb$/i,"").replace("-Game-Mobile"," · Mobil").replace("-Game-Web"," · Web").replace("-Game-Hero"," · Yakın plan");
   $("faces").textContent = Math.round(faces).toLocaleString("tr");
 
   const still = !bones.size && !clips.length;
@@ -1686,7 +1692,7 @@ async function load(name) {
     ? extras.depth
       ? "Kalınlık"
       : "Doku"
-    : "Animasyon";
+    : "Hareket";
   let count = 0;
   current.traverse((o) => {
     if (o.isMesh) count++;
@@ -1701,6 +1707,7 @@ async function load(name) {
   $("size").textContent = (buf.byteLength / 1e6).toFixed(2) + " MB";
   $("download").href = url;
   $("download").download = name;
+  rememberView(name);
   $("export").disabled = false;
   const isProtected = Boolean(state.protected?.includes(name));
   $("renameModel").disabled = $("deleteModel").disabled = isProtected;
@@ -1713,6 +1720,7 @@ async function load(name) {
     setArenaMode(false);
   }
   updateVariantUI(name);
+  renderGameCopyUI();
 }
 $("library").onchange = () => load($("library").value);
 $("renameModel").onclick = async () => {
@@ -1722,7 +1730,12 @@ $("renameModel").onclick = async () => {
     selected.replace(/\.glb$/i, ""),
   );
   if (!next) return;
-  const r = await api("rename", { file: selected, newName: next });
+  const prev = selected;
+  const r = await api("rename", { file: prev, newName: next });
+  if (gameCopyState) {
+    if (gameCopyState.origFile === prev) gameCopyState.origFile = r.file;
+    else if (gameCopyState.copyFile === prev) gameCopyState.copyFile = r.file;
+  }
   sync(await api("state"));
   await load(r.file);
   toast("Model adı değiştirildi");
@@ -1730,10 +1743,168 @@ $("renameModel").onclick = async () => {
 $("deleteModel").onclick = async () => {
   if (!selected || state.protected?.includes(selected)) return;
   if (!confirm(selected + " arşivden kalıcı olarak silinsin mi?")) return;
-  const r = await api("delete", { file: selected });
+  const prev = selected;
+  const r = await api("delete", { file: prev });
+  if (
+    gameCopyState &&
+    (gameCopyState.origFile === prev || gameCopyState.copyFile === prev)
+  ) {
+    gameCopyState = null;
+  }
   sync(await api("state"));
   if (r.files?.length) await load(r.files[0]);
   toast("Model silindi");
+};
+const gameProfiles = {
+  mobile: {
+    label: "Telefon",
+    hint: "Telefon için daha küçük dosya · Hedef: 12 bin üçgen, 1024 px resim",
+  },
+  web: {
+    label: "Web",
+    hint: "Web için dengeli boyut · Hedef: 28 bin üçgen, 1536 px resim",
+  },
+  hero: {
+    label: "Yakın plan",
+    hint: "Yakından bakılan modeller için ayrıntılı · Hedef: 55 bin üçgen, 2048 px resim",
+  },
+};
+let gameCopyBusy = false;
+let gameCopyState = null;
+function selectedGameProfile() {
+  const checked = document.querySelector('input[name="gameProfile"]:checked');
+  return checked ? checked.value : "web";
+}
+function updateGameProfileHint() {
+  const p = gameProfiles[selectedGameProfile()] || gameProfiles.web;
+  $("gameProfileHint").textContent = p.hint;
+}
+function isAppBusy() {
+  return Boolean(state?.busy || state?.job?.busy || gameCopyBusy);
+}
+function fmtBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return "—";
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + " MB";
+  if (n >= 1e3) return Math.round(n / 1e3) + " KB";
+  return Math.round(n) + " B";
+}
+function fmtFaces(faces) {
+  const n = Number(faces);
+  if (!Number.isFinite(n) || n < 0) return "—";
+  return Math.round(n).toLocaleString("tr");
+}
+function pctDiffText(before, after) {
+  const b = Number(before),
+    a = Number(after);
+  if (!Number.isFinite(b) || !Number.isFinite(a) || b <= 0) return "";
+  const pct = Math.round(((b - a) / b) * 100);
+  if (pct > 0) return "-%" + pct;
+  if (pct < 0) return "+%" + Math.abs(pct);
+  return "%0";
+}
+function fmtMs(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return "";
+  return n < 1000 ? Math.round(n) + " ms" : (n / 1000).toFixed(1) + " sn";
+}
+function renderGameCopyUI() {
+  const busy = isAppBusy();
+  const btn = $("gameCopy");
+  if (!btn) return;
+  btn.disabled = !selected || busy;
+  if ($("make")) $("make").disabled = busy;
+  if (!gameCopyBusy) {
+    btn.textContent =
+      state?.busy || state?.job?.busy ? "İşlem sürüyor…" : "Kopya hazırla";
+  }
+  for (const inp of document.querySelectorAll('input[name="gameProfile"]')) {
+    inp.disabled = busy;
+  }
+  const box = $("gameCopyResult");
+  if (!gameCopyState) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const gc = gameCopyState;
+  $("gcBytes").textContent =
+    fmtBytes(gc.beforeBytes) + " → " + fmtBytes(gc.afterBytes);
+  $("gcFaces").textContent =
+    fmtFaces(gc.beforeFaces) + " → " + fmtFaces(gc.afterFaces);
+  const prof = gameProfiles[gc.profile] || { label: gc.profile };
+  const parts = [prof.label];
+  const bPct = pctDiffText(gc.beforeBytes, gc.afterBytes);
+  if (bPct) parts.push("Boyut " + bPct);
+  const fPct = pctDiffText(gc.beforeFaces, gc.afterFaces);
+  if (fPct) parts.push("Üçgen " + fPct);
+  $("gcSummary").textContent = parts.join(" · ");
+  const origExists = Boolean(state.files?.includes(gc.origFile));
+  const copyExists = Boolean(state.files?.includes(gc.copyFile));
+  $("gcShowOrig").disabled = !origExists || busy;
+  $("gcShowCopy").disabled = !copyExists || busy;
+  const viewingCopy = selected === gc.copyFile;
+  $("gcShowOrig").classList.toggle("on", !viewingCopy && selected === gc.origFile);
+  $("gcShowCopy").classList.toggle("on", viewingCopy);
+}
+for (const inp of document.querySelectorAll('input[name="gameProfile"]')) {
+  inp.onchange = updateGameProfileHint;
+}
+$("gameCopy").onclick = async () => {
+  if (!selected) return;
+  if (isAppBusy()) {
+    toast("Başka bir işlem sürüyor, bitmesini bekle");
+    return;
+  }
+  const profile = selectedGameProfile();
+  const sourceFile =
+    gameCopyState &&
+    selected === gameCopyState.copyFile &&
+    state.files?.includes(gameCopyState.origFile)
+      ? gameCopyState.origFile
+      : selected;
+  gameCopyBusy = true;
+  $("gameCopy").textContent = "Hazırlanıyor…";
+  renderGameCopyUI();
+  try {
+    const r = await api("gamecopy", { file: sourceFile, profile });
+    gameCopyState = {
+      origFile: sourceFile,
+      copyFile: r.file,
+      profile,
+      beforeBytes: r.beforeBytes,
+      afterBytes: r.afterBytes,
+      beforeFaces: r.beforeFaces,
+      afterFaces: r.afterFaces,
+      ms: r.ms,
+    };
+    sync(await api("state"));
+    await load(r.file);
+    const profLabel = (gameProfiles[profile] || { label: profile }).label;
+    const bPct = pctDiffText(r.beforeBytes, r.afterBytes);
+    toast(
+      "Oyun kopyası hazır (" +
+        profLabel +
+        (bPct ? " · Boyut " + bPct : "") +
+        ")",
+    );
+  } catch (err) {
+    dialog(
+      "Oyun kopyası hazırlanamadı",
+      err?.message || "Oyun kopyası oluşturulurken bir hata oluştu.",
+    );
+  } finally {
+    gameCopyBusy = false;
+    renderGameCopyUI();
+  }
+};
+$("gcShowOrig").onclick = async () => {
+  if (!gameCopyState || isAppBusy()) return;
+  if (selected !== gameCopyState.origFile) await load(gameCopyState.origFile);
+};
+$("gcShowCopy").onclick = async () => {
+  if (!gameCopyState || isAppBusy()) return;
+  if (selected !== gameCopyState.copyFile) await load(gameCopyState.copyFile);
 };
 function target() {
   const p = state.projects.find((v) => v.root === $("projects").value);
@@ -1758,23 +1929,37 @@ function sync(s) {
   const saved = localStorage.getItem("project");
   if (s.projects.some((p) => p.root === saved)) $("projects").value = saved;
   target();
-  $("status").textContent =
-    s.cpu && s.gpu
-      ? "Yerel motorlar hazır"
-      : s.gpu
-        ? "TRELLIS.2 GPU hazır"
-        : s.cpu
-          ? "TripoSR CPU hazır"
-          : "Motor kurulumu gerekli";
-  const engOpts = $("engine").options;
-  if (engOpts.length >= 2) {
-    engOpts[0].textContent = s.gpu
-      ? "TRELLIS.2 · GPU PBR (En Net · Önerilen)"
-      : "TRELLIS.2 · GPU PBR (Kurulu değil)";
-    engOpts[1].textContent = s.cpu
-      ? "TripoSR · Hızlı CPU (Taslak)"
-      : "TripoSR · Hızlı CPU (Kurulu değil)";
+  const bothInstalled = Boolean(s.cpu && s.gpu);
+  $("status").textContent = bothInstalled
+    ? "İşlemci ve ekran kartı hazır"
+    : s.gpu
+      ? "Ekran kartı hazır"
+      : s.cpu
+        ? "İşlemci hazır"
+        : "Atölye hazır";
+  for (const opt of $("engine").options) {
+    if (opt.value === "gpu")
+      opt.textContent = s.gpu
+        ? "Ekran kartı tabanlı"
+        : "Ekran kartı tabanlı";
+    else if (opt.value === "cpu")
+      opt.textContent = s.cpu
+        ? "İşlemci tabanlı"
+        : "İşlemci tabanlı";
+    else if (opt.value === "hybrid") {
+      opt.disabled = !bothInstalled;
+      opt.textContent = bothInstalled
+        ? "Karma"
+        : "Karma";
+    } else if (opt.value === "base") {
+      opt.textContent = "Hazır modeli kullan";
+    }
   }
+  if ($("engine").value === "hybrid" && !bothInstalled) {
+    $("engine").value = s.gpu ? "gpu" : s.cpu ? "cpu" : "base";
+    settings();
+  }
+  renderGameCopyUI();
 }
 $("add").onclick = async () => {
   const { dir } = await api("add");
@@ -1790,14 +1975,14 @@ $("export").onclick = async () => {
     file: selected,
   });
   dialog(
-    "Three.js projesine aktarıldı",
-    "GLB klasörü\n" +
+    "Oyun projesine aktarıldı",
+    "Model klasörü\n" +
       r.path +
-      "\n\nYükleyici\n" +
+      "\n\nYükleme dosyası\n" +
       r.module +
       "\n\nİçe aktarma yolunu oyun dosyana göre düzenle." +
       (r.code.includes("actor.update")
-        ? " update çağrısını çizim döngüne koy."
+        ? " Hareket için update çağrısını oyun döngüne ekle."
         : ""),
     r.code,
   );
@@ -1817,7 +2002,7 @@ $("blend").onclick = async () => {
     toast("Blender dosyası oluşturuldu");
   } finally {
     b.disabled = false;
-    b.textContent = "↓  Blender dosyası (.blend)";
+    b.textContent = "Blender dosyası (.blend)";
   }
 };
 async function downloadFormat(fmt) {
@@ -1850,13 +2035,15 @@ $("makeLods").onclick = async () => {
   const btn = $("makeLods");
   btn.disabled = true;
   const old = btn.textContent;
-  btn.textContent = "⏳ LOD…";
+  btn.textContent = "Hazırlanıyor…";
   try {
     const r = await api("lods", { file: selected });
     sync(await api("state"));
     toast(
-      "LOD paketi eklendi: " +
-        r.lods.map((x) => x.file + " (" + x.faces.toLocaleString("tr") + ")").join(", "),
+      "Uzaklık kopyaları (LOD) eklendi: " +
+        r.lods
+          .map((x) => x.file + " (" + x.faces.toLocaleString("tr") + ")")
+          .join(", "),
     );
   } finally {
     btn.disabled = false;
@@ -1872,19 +2059,43 @@ async function follow() {
   $("make").disabled = true;
   $("progressWrap").hidden = false;
   $("cancelMake").disabled = false;
+  $("hybridLanes").hidden = true;
+  if (state?.job) state.job.busy = true;
+  renderGameCopyUI();
+  let shownPreview = "";
   try {
     for (;;) {
       const s = await api("state"),
         j = s.job;
+      if (j.hybrid) {
+        $("hybridLanes").hidden = false;
+        $("gpuStage").textContent =
+          plainStage(j.gpuStage) || "Ekran kartı hazırlanıyor…";
+        $("gpuFill").style.width =
+          Math.max(4, Math.min(100, Number(j.gpuPercent) || 8)) + "%";
+        $("cpuStage").textContent =
+          plainStage(j.cpuStage) || "İşlemci hazırlanıyor…";
+        $("cpuFill").style.width =
+          Math.max(4, Math.min(100, Number(j.cpuPercent) || 8)) + "%";
+      }
+      if (j.busy && j.previewFile && j.previewFile !== shownPreview) {
+        shownPreview = j.previewFile;
+        sync(s);
+        await load(j.previewFile);
+        toast(
+          "İşlemci taslağı açıldı, ekran kartı ayrıntılı modeli hazırlıyor…",
+        );
+      }
       if (!j.busy) {
         $("progressFill").style.width = j.error || j.cancelled ? "0%" : "100%";
-        if (j.error) throw Error(j.error);
         if (j.variants) {
           for (const f of Object.values(j.variants)) {
             if (f) variantGroups[f] = j.variants;
           }
         }
         sync(s);
+        if(j.installed)settings();
+        if (j.error) throw Error(plainStage(j.error));
         if (j.cancelled) {
           toast("Üretim iptal edildi");
           return true;
@@ -1892,30 +2103,45 @@ async function follow() {
         if (j.file) {
           await load(j.file);
           if (j.warning) {
-            $("warning").textContent = j.warning;
+            $("warning").textContent = plainStage(j.warning);
             $("warning").hidden = false;
-            dialog("Karakter uyarısı", j.warning);
+            if (j.cacheHit) toast("Kayıtlı önbellekten yüklendi");
+            dialog("Karakter uyarısı", plainStage(j.warning));
           } else {
             $("warning").hidden = true;
-            toast(j.info || "Model hazır");
+            const baseMsg =
+              plainStage(j.info) ||
+              (shownPreview ? "Ekran kartı son modeli hazır" : "Model hazır");
+            toast(
+              j.cacheHit
+                ? /önbellek/i.test(baseMsg)
+                  ? baseMsg
+                  : "Önbellekten yüklendi · " + baseMsg
+                : baseMsg,
+            );
           }
         }
         return false;
       }
       const sec = Math.floor((Date.now() - j.start) / 1000);
       const pct = Math.max(4, Math.min(99, Number(j.percent) || 10));
-      const eta =
-        pct > 15 && sec >= 3
-          ? " · ~" + Math.max(1, Math.round((sec * (100 - pct)) / pct)) + " sn kaldı"
-          : "";
-      $("progress").textContent = j.stage + " · %" + pct + " · " + sec + " sn" + eta;
+      $("progress").textContent =
+        (plainStage(j.stage) || "Hazırlanıyor") +
+        " · %" +
+        pct +
+        " · " +
+        sec +
+        " sn";
       $("progressFill").style.width = pct + "%";
       await wait(900);
     }
   } finally {
+    if (state?.job) state.job.busy = false;
     $("make").disabled = false;
     $("progressWrap").hidden = true;
+    $("hybridLanes").hidden = true;
     $("cancelMake").disabled = false;
+    renderGameCopyUI();
   }
 }
 async function runSingleJob(
@@ -1931,11 +2157,15 @@ async function runSingleJob(
     if (!image.startsWith("data:"))
       image = await read(await (await fetch(image)).blob());
   }
+  const rawSeed = $("seed").value.trim();
+  const parsedSeed = rawSeed ? Number.parseInt(rawSeed, 10) : NaN;
   const seedVal =
     overrideSeed !== null
       ? overrideSeed
-      : $("seed").value.trim()
-        ? Number.parseInt($("seed").value, 10)
+      : ["gpu", "hybrid"].includes(engine) &&
+          Number.isFinite(parsedSeed) &&
+          parsedSeed > 0
+        ? parsedSeed
         : null;
   await api("make", {
     engine,
@@ -1964,20 +2194,26 @@ async function runSingleJob(
     preset: $("quality").value,
     guidance: $("guidance").value,
     seed: seedVal,
+    forceFresh: Boolean($("forceFresh")?.checked),
     high: $("quality").value === "high",
   });
   return await follow();
 }
 $("make").onclick = async () => {
+  if(!flat()&&!$("setupNotice").hidden)return getEngine($("engine").value);
+  if (isAppBusy()) return;
   const varN =
-    !flat() && $("engine").value === "gpu"
+    !flat() && ["gpu", "hybrid"].includes($("engine").value)
       ? Math.max(1, Math.min(3, Number($("varCount").value) || 1))
       : 1;
   if (varN > 1) {
     const baseName = ($("name").value || "Model").trim();
-    const baseSeed = $("seed").value.trim()
-      ? Number.parseInt($("seed").value, 10)
-      : Math.floor(100000 + Math.random() * 899000);
+    const rawSeed = $("seed").value.trim();
+    const parsedBase = rawSeed ? Number.parseInt(rawSeed, 10) : NaN;
+    const baseSeed =
+      Number.isFinite(parsedBase) && parsedBase > 0
+        ? parsedBase
+        : Math.floor(100000 + Math.random() * 899000);
     for (let k = 0; k < varN; k++) {
       const stop = await runSingleJob(
         null,
@@ -2005,12 +2241,15 @@ $("quit").onclick = async () => {
   window.close();
 };
 settings();
+updateGameProfileHint();
 hardware();
 sync(await api("state"));
-if (!state.gpu && $("engine").value === "gpu") {
-  $("engine").value = state.cpu ? "cpu" : "gpu";
-}
+if (state.gpu) $("engine").value = "gpu";
+else if (state.cpu) $("engine").value = "cpu";
+else $("engine").value = "cpu";
+$("quality").value = "normal";
 settings();
-await load(state.files.includes("Ev.glb") ? "Ev.glb" : state.files[0]);
-if (state.job.busy) follow();
+if (state.files?.length)
+  await load(state.files.includes("Ev.glb") ? "Ev.glb" : state.files[0]);
+if (state.job?.busy) follow();
 const heartbeat = setInterval(() => api("state").catch(() => {}), 45000);

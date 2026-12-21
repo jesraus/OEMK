@@ -1,0 +1,18 @@
+OEMK / 3D Model Atölyesi 1.0
+
+1. ZIP dosyasının tamamını bir klasöre çıkar.
+2. OEMK.cmd dosyasına çift tıkla. Atölye açılırken siyah pencereyi açık bırak.
+3. Hazır örneği çevir veya kendi görselini seç.
+4. Sağdan Telefon, Web veya Yakın planı seç. Kopya hazırla düğmesine bas.
+5. Modeli indir veya oyun klasörünü seçip Projeye aktar.
+6. İşin bitince sağ üstten Çıkış düğmesine bas.
+
+Üyelik gerekmez. Yazı, logo ve hazır GLB dosyaları hemen kullanılabilir.
+Fotoğraftan yeni model yapmak için bir kereye mahsus uygulama içinden
+işlemci dosyalarını (yaklaşık 2 GB) veya uyumlu NVIDIA ekran kartı
+dosyalarını (yaklaşık 17 GB) indir. Karma ikisiyle birlikte çalışır.
+Blender dosyası oluşturmak için Blender gerekir.
+
+Bu paket OEMK.cmd ile açılır. Eski OEMK.exe başlatıcılarını kullanma.
+Destek ve doğrulama bağlantıları https://github.com/jesraus/OEMK
+Instagram https://www.instagram.com/nuveworks/

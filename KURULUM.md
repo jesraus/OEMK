@@ -1,61 +1,35 @@
-# OEMK · Kurulum Kılavuzu
+# OEMK / 3D Model Atölyesi
 
-OEMK **tamamen açık kaynaklıdır (MIT Lisansı)** ve kurulumdan sonra hiçbir ücretli bulut hizmeti olmadan yerel bilgisayarında çevrimdışı çalışır.
+## Windows’ta ilk açılış
 
-## 1. Gereksinimler
+1. [OEMK-Windows.zip](https://github.com/jesraus/OEMK/releases/latest/download/OEMK-Windows.zip) dosyasını indir. **Tümünü ayıkla** seçeneğini kullan.
+2. Çıkan klasörde **OEMK.cmd** dosyasına çift tıkla. Adres bilgisayarında açılır. Siyah pencere model işlenirken açık kalmalı.
+3. Bir harf yaz, bir logo yükle veya örnek evi döndür. Hazır modeller ve bu araçlar için internet gerekmez.
+4. Fotoğraftan yeni model üretmek istersen **Çalışma şekli** alanından bir seçenek belirle. Boyutu kontrol edip indirmeyi onayla. İndirme tamamlanınca **Model üret** düğmesini kullan.
+5. İşin bitince uygulamadaki **Çıkış** düğmesini kullan.
 
-- **İşletim sistemi**: Windows 10/11 x64
-- **PowerShell 7 (`pwsh`)**, **Node.js 24+ (npm dahil)**, **Git** ve güncel **Microsoft Edge**
-- **Blender çıktısı için** (isteğe bağlı): Kurulu herhangi bir güncel Blender sürümü (`C:\Program Files\Blender Foundation\` altından otomatik algılanır)
-- **Disk alanı**:
-  - Sadece CPU (TripoSR + logo/yazı + 19 kemikli OEMK iskeleti): ~3 GB
-  - Tüm motorlar (TRELLIS.2 GPU + SkinTokens dahil): en az 30 GB boş alan (ağırlıklar yaklaşık 19,6 GB)
+Hesap, API anahtarı veya ayrı Node.js kurulumu gerekmez. Windows x64 ve WebGL 2 destekli güncel bir tarayıcı gerekir. Uygulama kendi klasörüne yazdığı için bu klasör yazılabilir olmalı. Windows güvenlik uyarısı verirse [dosya bilgilerini kontrol et](GUVENLIK.md).
 
-## 2. Hızlı Kurulum (Önerilen)
+## İsteğe bağlı bileşenler
 
-1. [GitHub Releases](https://github.com/jesraus/OEMK/releases/latest) sayfasından `OEMK-Windows.zip` dosyasını indir.
-2. Arşivi bir klasöre çıkar (örneğin `C:\OEMK`).
-3. **Sıfır kurulum — doğrudan `OEMK.exe`’ye çift tıkla**:
-   - Bilgisayarda Node.js yoksa taşınabilir Node.js (~33 MB), `Studio\node_modules` (~15 sn) ve hızlı 3D motoru (Modelado + TripoSR) ilk açılışta **otomatik kurulur** ve uygulama açılır.
-   - NVIDIA 8 GB+ GPU ile TRELLIS.2 1024 PBR kurmak için uygulama içindeki **`⬇ GPU Kur (~19 GB)`** düğmesine veya klasördeki **`Kurulum.bat`** dosyasına tıklaman yeterli.
-4. Terminalden kurmak isteyenler için:
+| Seçenek | Ne zaman gerekir? | Yaklaşık ek indirme |
+|---|---|---|
+| İşlemci tabanlı | Sade renkli taslaklar. Güçlü bir ekran kartı gerekmez. | 2 GB |
+| Ekran kartı tabanlı | Doku ve renk ayrıntıları. CUDA 13 uyumlu NVIDIA sürücüsü gerekir. | 17 GB |
+| Karma | İşlemci ilk taslağı, ekran kartı ayrıntılı modeli üretir. | Her iki seçenek kuruluysa ek indirme yok |
 
-| Kurulum profili | Komut |
-|---|---|
-| **Sadece arayüz & paketler** (30 sn, ~80 MB) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1 -UiOnly` |
-| **CPU sürümü** (TripoSR + Logo/Yazı + OEMK 19 kemikli iskelet & eşya ayırma) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1 -SkipGPU -SkipSkin` |
-| **CPU + NVIDIA GPU** (TRELLIS.2 1024 CUDA dahil) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1 -SkipSkin` |
-| **Tam kurulum** (Tüm motorlar + SkinTokens WSL) | `powershell -ExecutionPolicy Bypass -File ./Kur.ps1` |
+İşlemci aracı ilk istekte kullanıcı hesabına kurulur. İşlemci yolunda en az 3 GB, ekran kartı yolunda en az 20 GB boş depolama alanı ayır. Üretilen dosyalar ayrıca yer kaplar. Ekran kartı yolu için 8 GB ekran kartı belleği ve 16 GB sistem belleği örnek hedeftir. Karma aynı anda iki iş başlattığı için daha çok bellek ister. Boş bellek azsa işlemci taslağı atlanabilir.
 
-4. Kurulum tamamlandığında `OEMK.exe` dosyasına çift tıkla. Uygulama **OEMK** açılış ekranıyla başlar ve yerel arayüzü (`http://127.0.0.1:47639`) açar.
+GLB dosyasını Blender olmadan alabilirsin. Doğrudan Blender’da açma ve .blend oluşturma, bilgisayarda Blender bulunmasını gerektirir. Deneysel iskelet motoru ayrıca hazırlanmış WSL ortamı gerektirir. Yerleşik insansı hareketleri bunun dışında çalışır.
 
-## 3. GPU (TRELLIS.2) ve SkinTokens Ek Adımları
+## Sık sorulanlar
 
-- **TRELLIS.2 GPU**: CUDA 13 uyumlu güncel NVIDIA sürücüsü ve en az 8 GB VRAM önerilir.
-- **SkinTokens (WSL)**: Kurulumdan önce `Ubuntu` adlı WSL dağıtımında derleme araçlarını kur:
+**Daha önce kurdum ama indirme istiyor.** Motorları yüklediğin ana klasördeki OEMK.cmd’yi kullan. Her kopyanın kendi Studio klasörü var. Güncellerken önce üretimi tamamla ve uygulamadan çık. Studio/assets, Studio/engines, Studio/projects.json ve Studio/runs klasörlerini yedekle. Yeni paketin tamamını mevcut klasöre çıkar. Kişisel modellere örneklerle aynı adı verme.
 
-```sh
-sudo apt-get update
-sudo apt-get install cmake ninja-build g++ git nlohmann-json3-dev
-```
+**Görüntü beklediğim gibi çıkmadı.** Sade zemin, net kenarlar ve nesnenin tamamını gösteren bir açı seç. Arka yüz tek görüntüden tahmin edilir. Karakterlerde özellikle kolların ve bacakların birbirinden ayrık görünmesi gerekir. Kalıcı bir sorun varsa başlangıç sayısını değiştirip yeniden dene.
 
-`Studio/skin-build.sh` betiği tüm işlemci çekirdeklerini (`nproc`) ve `-O3 -march=native` optimizasyonunu kullanarak `skintokens-cli` ikilisini yerel donanımına göre derler.
+**İlk üretim yavaş.** Hızlı önizlemeyle başla. Hazır bir modeli küçültmek için sağdaki Oyun kopyası bölümünü kullan. Aynı resimle aynı üretim ayarlarında önbellek kullanılabilir. Rastgele başlangıç seçtiğinde yeni sonuç üretilir.
 
-## 4. Kaynaktan Çalıştırma ve Test (Model İndirmeden)
+**Üçgen sayısı hedefe inmedi.** Doku sınırlarını, iskeleti ve küçük parçaları korumak için hedef aşılabilir. Dosya boyutunu ve görüntüyü birlikte kontrol et.
 
-Sadece arayüzü, örnek arşivi, logo/yazı motorunu, 2D/3D eşya ayırmayı ve testleri denemek için:
-
-```powershell
-git clone https://github.com/jesraus/OEMK.git
-cd OEMK\Studio
-npm ci --ignore-scripts
-npm test
-npm start
-```
-
-Ardından tarayıcıdan `http://127.0.0.1:47639` adresini aç. Başlatıcıyı (`OEMK.exe`) yeniden derlemek için `Studio` klasöründe `pwsh -File ./build.ps1` çalıştır.
-
-## 5. Gizlilik ve Çevrimdışı Kullanım
-
-- `Kur.ps1` yalnızca açık kaynaklı çalışma zamanlarını ve SHA-256 doğrulamalı model ağırlıklarını indirir.
-- Kurulumdan sonra üretim tamamen yerel çalışır; görsellerin, karakterlerin ve oyun klasörlerin hiçbir sunucuya gönderilmez.
+[İletişim ve destek](https://www.instagram.com/nuveworks/)

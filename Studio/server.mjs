@@ -4,7 +4,9 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { cpus } from "node:os";
+import {availability,installEngine} from "./engines.mjs";
+import {setPriority,constants as priorities,cpus,freemem} from "node:os";
+import { createHash } from "node:crypto";
 import { projects, addProject, transfer } from "./export.mjs";
 import {
   io,
@@ -17,10 +19,19 @@ import {
 import { outline } from "./outline.mjs";
 import { prepareInputImage, enhanceGlbTextures } from "./preprocess.mjs";
 import { glbToObjBuffer, glbToStlBuffer, generateLodFiles } from "./formats.mjs";
+import {
+  gameCopy,
+  resolveGameProfile,
+  hashBufferSha256,
+  statFileFingerprint,
+  buildGenerationCacheKey,
+  readCachedGlb,
+  writeCachedGlbAtomic,
+} from "./game.mjs";
 process.chdir(dirname(fileURLToPath(import.meta.url)));
-const port = Number(process.env.OEMK_PORT) || 47639,
-  origin = `http://127.0.0.1:${port}`,
-  token = randomBytes(28).toString("hex");
+const desktop=process.argv.includes("--desktop");
+let port=desktop ? 0 : Number(process.env.OEMK_PORT)||47639, origin="http://127.0.0.1:"+port;
+const token=randomBytes(28).toString("hex");
 const assets = resolve("assets");
 function findBlender() {
   const roots = [
@@ -64,8 +75,10 @@ const PROTECTED_ASSETS = new Set([
   "Yazi.glb",
 ]);
 const runDir = resolve("runs");
+const cacheDir = join(runDir, "_cache");
 fs.mkdirSync(assets, { recursive: true });
 fs.mkdirSync(runDir, { recursive: true });
+fs.mkdirSync(cacheDir, { recursive: true });
 fs.mkdirSync("Deneme", { recursive: true });
 const active = () =>
   fs
@@ -81,23 +94,24 @@ const model = (name) => {
   return join(assets, name);
 };
 let job = { busy: false, percent: 0 },
-  activeChild = null,
+  activeChildren = new Set(),
   cancelledJob = false,
   last = Date.now(),
   hw = {};
-function killActiveChild() {
-  const c = activeChild;
-  activeChild = null;
-  if (!c || c.killed || !c.pid) return;
-  try {
-    spawn("taskkill.exe", ["/PID", String(c.pid), "/T", "/F"], {
-      windowsHide: true,
-      stdio: "ignore",
-    });
-  } catch {}
-  try {
-    c.kill("SIGKILL");
-  } catch {}
+function killActiveChildren() {
+  for (const c of [...activeChildren]) {
+    activeChildren.delete(c);
+    if (!c || c.killed || !c.pid) continue;
+    try {
+      spawn("taskkill.exe", ["/PID", String(c.pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+      });
+    } catch {}
+    try {
+      c.kill("SIGKILL");
+    } catch {}
+  }
 }
 function scan() {
   return run("powershell.exe", [
@@ -113,13 +127,32 @@ function scan() {
     .catch(() => hw);
 }
 let scanned = scan();
-function run(exe, args, cwd = process.cwd(), stage = false) {
+function run(exe, args, cwd = process.cwd(), stage = false, lane = null) {
   return new Promise((ok, no) => {
     if (stage && cancelledJob) return no(Error("Üretim iptal edildi."));
     const p = spawn(exe, args, { cwd, windowsHide: true });
-    if (stage) activeChild = p;
+    if (stage) activeChildren.add(p);
+    if (stage && lane==="cpu" && job.hybrid && p.pid) {try{setPriority(p.pid,priorities.priority.PRIORITY_BELOW_NORMAL)}catch{}}
     let logs = "";
     let stageBase = 10;
+    const setLane = (text, pct) => {
+      if (lane === "gpu") {
+        job.gpuStage = text;
+        job.gpuPercent = Math.max(job.gpuPercent || 0, pct);
+        job.stage = text;
+        job.percent = Math.max(job.percent || 0, pct);
+      } else if (lane === "cpu") {
+        job.cpuStage = text;
+        job.cpuPercent = Math.max(job.cpuPercent || 0, pct);
+        if (!job.hybrid) {
+          job.stage = text;
+          job.percent = Math.max(job.percent || 0, pct);
+        }
+      } else {
+        job.stage = text;
+        job.percent = Math.max(job.percent || 0, pct);
+      }
+    };
     const log = (b) => {
       const l = b.toString();
       logs = (logs + l).slice(-4500);
@@ -129,50 +162,52 @@ function run(exe, args, cwd = process.cwd(), stage = false) {
           const step = +m[1],
             total = +m[2];
           stageBase = Math.min(78, Math.round(10 + ((step - 1) / total) * 70));
-          job.percent = Math.max(job.percent || 0, stageBase);
-          job.stage =
+          setLane(
             "TRELLIS.2 · " +
-            [
-              "",
-              "Görsel hazırlanıyor",
-              "Görsel analiz ediliyor (DINOv3)",
-              "3B yapı oluşturuluyor",
-              "Yüksek çözünürlüklü şekil işleniyor",
-              "Yüzey çıkarılıyor",
-              "PBR doku üretiliyor",
-              "UV haritası ve GLB kaydediliyor",
-            ][step];
+              [
+                "",
+                "Görsel hazırlanıyor",
+                "Görsel analiz ediliyor (DINOv3)",
+                "3B yapı oluşturuluyor",
+                "Yüksek çözünürlüklü şekil işleniyor",
+                "Yüzey çıkarılıyor",
+                "PBR doku üretiliyor",
+                "UV haritası ve GLB kaydediliyor",
+              ][step],
+            stageBase,
+          );
         }
         let fm = l.match(/\[flow\][^\d]*(\d+)\/(\d+)/);
         if (fm) {
           const fs = +fm[1],
             ft = Math.max(1, +fm[2]);
           const nextPct = Math.min(82, Math.round(stageBase + (fs / ft) * 10));
-          job.percent = Math.max(job.percent || 0, nextPct);
+          if (lane === "gpu") {
+            job.gpuPercent = Math.max(job.gpuPercent || 0, nextPct);
+            job.percent = Math.max(job.percent || 0, nextPct);
+          } else {
+            job.percent = Math.max(job.percent || 0, nextPct);
+          }
         }
         if (/Encoding/.test(l)) {
-          job.stage = "TripoSR · Görsel kodlanıyor";
-          job.percent = 24;
+          setLane("TripoSR · Görsel kodlanıyor", 24);
         } else if (/SamplingDensity/.test(l)) {
-          job.stage = "TripoSR · 3B hacim örnekleniyor";
-          job.percent = 48;
+          setLane("TripoSR · 3B hacim örnekleniyor", 52);
         } else if (/ExtractingSurface/.test(l)) {
-          job.stage = "TripoSR · Yüzey çıkarılıyor";
-          job.percent = 66;
+          setLane("TripoSR · Yüzey çıkarılıyor", 72);
         } else if (/Colouring|ProjectingPhoto/.test(l)) {
-          job.stage = "TripoSR · Renk ve doku aktarılıyor";
-          job.percent = 78;
+          setLane("TripoSR · Renk ve doku aktarılıyor", 86);
         }
       }
     };
     p.stdout.on("data", log);
     p.stderr.on("data", log);
     p.on("error", (err) => {
-      if (activeChild === p) activeChild = null;
+      activeChildren.delete(p);
       no(err);
     });
     p.on("exit", (code) => {
-      if (activeChild === p) activeChild = null;
+      activeChildren.delete(p);
       if (stage && cancelledJob) return no(Error("Üretim iptal edildi."));
       return code === 0
         ? ok(logs.trim())
@@ -181,7 +216,10 @@ function run(exe, args, cwd = process.cwd(), stage = false) {
   });
 }
 async function generate(data) {
-  const { engine, source } = data;
+  let { engine, source } = data;
+  if (engine==="hybrid" && freemem()<5*1024**3 && availability().gpu){
+    engine="gpu";job.fallback="Boş bellek az. Taslağı atlayıp doğrudan ekran kartıyla hazırlıyorum.";
+  }
   const charModes = ["original", "human", "skeleton", "both", "skin"];
   const mode =
     data.kind === "character" && charModes.includes(data.mode)
@@ -220,141 +258,377 @@ async function generate(data) {
     skelOut = join(dir, "skeleton.glb"),
     propsOut = join(dir, "props.glb");
   const fromImage = Boolean(data.image);
+  const forceFresh = Boolean(data.forceFresh);
+  let cacheHit = false;
   if (fromImage) {
     const match = data.image.match(/^data:image\/(png|jpeg);base64,/);
     if (!match) throw Error("PNG veya JPEG dosyası seç.");
+    const rawImgBuf = Buffer.from(data.image.slice(match[0].length), "base64");
     const rawImg = join(dir, "input." + match[1]);
-    fs.writeFileSync(
-      rawImg,
-      Buffer.from(data.image.slice(match[0].length), "base64"),
-    );
+    fs.writeFileSync(rawImg, rawImgBuf);
     if (engine === "outline") {
       job.stage = "Dış hatlar ve iç boşluklar işleniyor";
       await outline(rawImg, out, data);
       const file = id + ".glb";
       fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
-      return { file };
+      return { file, cacheHit: false };
     }
-    job.stage = "Görsel optimize ediliyor";
-    job.percent = 8;
-    const prepImg = join(dir, "prepared.png");
-    const prep = await prepareInputImage(rawImg, prepImg, {
-      forcePreMatted: Boolean(data.cleaned),
-      maxSize: preset === "fast" ? 768 : 1024,
+    const totalThreads = Math.max(2, Math.floor(cpus().length * 0.75));
+    const threadCount = String(totalThreads);
+    const trellisExe = resolve("engines/trellis/trellis-cli.exe");
+    const trellisModels = resolve("engines/trellis-models");
+    const modeladoExe = resolve("engines/modelado/modelado-cli.exe");
+    const tripoDir = resolve("engines/tripo");
+    const hasGpuEng =
+      fs.existsSync(trellisExe) &&
+      fs.existsSync(join(trellisModels, "tex_dec.gguf"));
+    const hasCpuEng =
+      fs.existsSync(modeladoExe) &&
+      fs.existsSync(join(tripoDir, "triposr-encoder/fp32.onnx"));
+    const has1024 =
+      fs.existsSync(join(trellisModels, "shape_flow_1024.gguf")) &&
+      fs.existsSync(join(trellisModels, "tex_flow_1024.gguf"));
+    const use1024Now = has1024 && (preset === "high" || preset === "ultra");
+    const prepMaxSize = preset === "fast" ? 768 : 1024;
+    const isHybrid = engine === "hybrid";
+    const isGpu = engine === "gpu";
+    const usesTrellis = (isGpu || isHybrid) && hasGpuEng;
+    const effectiveEngine = isHybrid
+      ? hasGpuEng
+        ? "trellis-hybrid"
+        : hasCpuEng
+          ? "triposr-hybrid-cpu"
+          : "hybrid-missing"
+      : isGpu
+        ? "trellis-gpu"
+        : "triposr-cpu";
+    const engineFingerprint = usesTrellis
+      ? {
+          exe: statFileFingerprint(trellisExe),
+          texDec: statFileFingerprint(join(trellisModels, "tex_dec.gguf")),
+          shape512: statFileFingerprint(
+            join(trellisModels, "shape_flow_512.gguf"),
+          ),
+          tex512: statFileFingerprint(join(trellisModels, "tex_flow_512.gguf")),
+          shape1024: use1024Now
+            ? statFileFingerprint(join(trellisModels, "shape_flow_1024.gguf"))
+            : null,
+          tex1024: use1024Now
+            ? statFileFingerprint(join(trellisModels, "tex_flow_1024.gguf"))
+            : null,
+        }
+      : {
+          exe: statFileFingerprint(modeladoExe),
+          enc: statFileFingerprint(join(tripoDir, "triposr-encoder/fp32.onnx")),
+        };
+    const engineArgsSig = usesTrellis
+      ? [
+          "res=" + (use1024Now ? "1024" : "512"),
+          "steps=" +
+            (preset === "fast"
+              ? "6"
+              : preset === "normal"
+                ? "8"
+                : preset === "high"
+                  ? "9"
+                  : "12"),
+          "atlas=" +
+            (preset === "ultra" ? "4096" : preset === "fast" ? "1024" : "2048"),
+          "texRes=" + (preset === "ultra" && use1024Now ? "1024" : "512"),
+          "boxUv=" + (preset !== "ultra"),
+          "maxTokens=" +
+            (preset === "fast"
+              ? "16384"
+              : preset === "high" && use1024Now
+                ? "28672"
+                : "default"),
+          "sched=" + (isHybrid ? "off" : "on"),
+          "webp=off",
+        ]
+      : isHybrid
+        ? [
+            "provider=cpu",
+            "resolution=" + (preset === "fast" ? "192" : "256"),
+            "step=2",
+            "smooth=1",
+          ]
+        : [
+            "provider=" + (data.accelerate ? "auto" : "cpu"),
+            "resolution=" +
+              (preset === "fast"
+                ? "192"
+                : preset === "normal"
+                  ? "256"
+                  : preset === "high"
+                    ? "320"
+                    : "384"),
+            "step=" + (preset === "high" || preset === "ultra" ? "1" : "2"),
+            "smooth=1",
+          ];
+    const cacheKey = buildGenerationCacheKey({
+      imageHash: hashBufferSha256(rawImgBuf),
+      engine: isHybrid ? "hybrid" : isGpu ? "gpu" : "cpu",
+      effectiveEngine,
+      preset,
+      cleaned: Boolean(data.cleaned),
+      seed: data.seed,
+      guidance: data.guidance,
+      accelerate: Boolean(data.accelerate),
+      use1024: use1024Now,
+      useSched: isHybrid,
+      prepMaxSize,
+      engineArgs: engineArgsSig,
+      engineFingerprint,
     });
-    const img = prep.path;
-    const threadCount = String(Math.max(2, cpus().length));
-    if (engine === "gpu") {
-      const trellisExe = resolve("engines/trellis/trellis-cli.exe");
-      const trellisModels = resolve("engines/trellis-models");
-      if (
-        !fs.existsSync(trellisExe) ||
-        !fs.existsSync(join(trellisModels, "tex_dec.gguf"))
-      ) {
-        throw Error(
-          "TRELLIS.2 GPU motoru henüz kurulu değil.\n\nSol paneldeki '⬇ Motorları Kur (Kurulum.bat)' düğmesine tıklayıp [3] CPU + NVIDIA GPU seçeneğini kur (veya kuruluysa TripoSR CPU motorunu seç).",
-        );
-      }
-      const has1024 =
-        fs.existsSync(join(trellisModels, "shape_flow_1024.gguf")) &&
-        fs.existsSync(join(trellisModels, "tex_flow_1024.gguf"));
-      const use1024 = has1024 && (preset === "high" || preset === "ultra");
-      job.stage = use1024
-        ? "TRELLIS.2 · 1024 Hızlı Netlik GPU hazırlanıyor"
-        : "TRELLIS.2 · Hızlı GPU hazırlanıyor";
-      const trellisArgs = [
-        img,
-        glb,
-        "--models",
-        trellisModels,
-        "--res",
-        use1024 ? "1024" : "512",
-        "--require-gpu",
-        "--fa-fast",
-        "--threads",
-        threadCount,
-        "--steps",
-        preset === "fast"
-          ? "6"
-          : preset === "normal"
-            ? "8"
-            : preset === "high"
-              ? "9"
-              : "12",
-        "--atlas",
-        preset === "ultra"
-          ? "4096"
-          : preset === "fast"
-            ? "1024"
-            : "2048",
-        "--webp",
-        "off",
-      ];
-      if (preset === "ultra" && use1024) {
-        trellisArgs.push("--tex-res", "1024");
-      } else {
-        trellisArgs.push("--tex-res", "512");
-      }
-      // --box-uv cuts 40-120s single-threaded xatlas CPU bottleneck down to <1s on fast/normal/high
-      if (preset !== "ultra") {
-        trellisArgs.push("--box-uv");
-      }
-      if (preset === "fast") {
-        trellisArgs.push("--max-tokens", "16384");
-      } else if (preset === "high" && use1024) {
-        // Caps 1024 sparse-conv tokens so 8 GB GPUs finish in ~2 min instead of 6-8 min
-        trellisArgs.push("--max-tokens", "28672");
-      }
-      const seedNum = Number.parseInt(data.seed, 10);
-      if (Number.isFinite(seedNum) && seedNum > 0) {
-        trellisArgs.push("--seed", String(seedNum));
-      }
-      if (data.guidance === "sharp") {
-        trellisArgs.push("--gss", "8.5", "--gsh", "9.0");
-      } else if (data.guidance === "max") {
-        trellisArgs.push("--gss", "9.5", "--gsh", "10.5");
-      }
-      await run(trellisExe, trellisArgs, dir, true);
-      // Clean up huge temporary .ply point cloud generated alongside base.glb to save disk space
-      fs.rmSync(join(dir, "base.ply"), { force: true });
+
+    if (cancelledJob) throw Error("Üretim iptal edildi.");
+
+    if (
+      !forceFresh &&
+      cacheKey &&
+      readCachedGlb(cacheDir, cacheKey, glb, () => cancelledJob)
+    ) {
+      if (cancelledJob) throw Error("Üretim iptal edildi.");
+      cacheHit = true;
+      job.stage = "Önbellekten ham 3B model alındı · Son işleme geçiliyor";
+      job.percent = 76;
     } else {
-      const modeladoExe = resolve("engines/modelado/modelado-cli.exe");
-      const tripoDir = resolve("engines/tripo");
-      if (
-        !fs.existsSync(modeladoExe) ||
-        !fs.existsSync(join(tripoDir, "triposr-encoder/fp32.onnx"))
-      ) {
-        throw Error(
-          "TripoSR CPU motoru henüz kurulu değil.\n\nGörselden 3D üretmek için '⬇ Motorları Kur (Kurulum.bat)' düğmesine tıklayıp [2] CPU veya [3] GPU kurulumunu tamamla. (Logo/Yazı ve hazır GLB işlemleri kurulum gerekmeden çalışır.)",
+      job.stage = "Görsel optimize ediliyor";
+      job.percent = 8;
+      const prepImg = join(dir, "prepared.png");
+      const prep = await prepareInputImage(rawImg, prepImg, {
+        forcePreMatted: Boolean(data.cleaned),
+        maxSize: prepMaxSize,
+      });
+      if (cancelledJob) throw Error("Üretim iptal edildi.");
+      const img = prep.path;
+
+      const buildTrellisArgs = (useSched = false, threadsStr = threadCount) => {
+        const use1024 = use1024Now;
+        const args = [
+          img,
+          glb,
+          "--models",
+          trellisModels,
+          "--res",
+          use1024 ? "1024" : "512",
+          "--require-gpu",
+          "--fa-fast",
+          "--threads",
+          threadsStr,
+          "--steps",
+          preset === "fast"
+            ? "6"
+            : preset === "normal"
+              ? "8"
+              : preset === "high"
+                ? "9"
+                : "12",
+          "--atlas",
+          preset === "ultra"
+            ? "4096"
+            : preset === "fast"
+              ? "1024"
+              : "2048",
+          "--webp",
+          "off",
+        ];
+        if (useSched) args.push("--sched", "off");
+        if (preset === "ultra" && use1024) {
+          args.push("--tex-res", "1024");
+        } else {
+          args.push("--tex-res", "512");
+        }
+        if (preset !== "ultra") args.push("--box-uv");
+        if (preset === "fast") args.push("--max-tokens", "16384");
+        else if (preset === "high" && use1024)
+          args.push("--max-tokens", "28672");
+        const seedNum = Number.parseInt(data.seed, 10);
+        if (Number.isFinite(seedNum) && seedNum > 0)
+          args.push("--seed", String(seedNum));
+        if (data.guidance === "sharp") args.push("--gss", "8.5", "--gsh", "9.0");
+        else if (data.guidance === "max")
+          args.push("--gss", "9.5", "--gsh", "10.5");
+        return { args, use1024 };
+      };
+
+      if (engine === "hybrid") {
+        if (!hasGpuEng && !hasCpuEng) {
+          throw Error(
+            "Hibrit mod için en az bir 3D motoru (GPU veya CPU) kurulu olmalıdır.\n\nSol paneldeki '⬇ CPU Kur' veya '⬇ GPU Kur' düğmeleriyle kurulum yap.",
+          );
+        }
+        if (hasGpuEng && hasCpuEng && freemem() < 5 * 1024 ** 3) {
+          throw Error("Şu an iki model için yeterli boş bellek yok. Ekran kartını tek başına seç veya diğer uygulamaları kapatıp tekrar dene.");
+        }
+        if (hasGpuEng && hasCpuEng) {
+          // TRUE SIMULTANEOUS GPU (TRELLIS.2 CUDA) + CPU (TripoSR Instant Preview)
+          const gpuThreads = String(Math.max(2, Math.floor(totalThreads / 2)));
+          const { args: trellisArgs, use1024 } = buildTrellisArgs(
+            true,
+            gpuThreads,
+          );
+          const draftRaw = join(dir, "draft-cpu.glb");
+          const draftReady = join(dir, "draft-ready.glb");
+          const draftArgs = [
+            "object",
+            img,
+            "-o",
+            draftRaw,
+            "--provider",
+            "cpu",
+            "--models",
+            tripoDir,
+            "--resolution",
+            preset === "fast" ? "160" : "192",
+            "--step",
+            "2",
+            "--smooth",
+            "1",
+          ];
+          if (prep.preMatted) draftArgs.push("--keep-background");
+
+          job.hybrid = true;
+          job.gpuStage = use1024
+            ? "TRELLIS.2 GPU · 1024 PBR başlıyor"
+            : "TRELLIS.2 GPU · 2K PBR başlıyor";
+          job.gpuPercent = 10;
+          job.cpuStage = "TripoSR CPU · Hızlı önizleme başlıyor";
+          job.cpuPercent = 12;
+          job.stage =
+            "Hibrit · GPU PBR + CPU hızlı önizleme eşzamanlı çalışıyor";
+
+          const cpuTask = run(modeladoExe, draftArgs, dir, true, "cpu")
+            .then(async () => {
+              if (cancelledJob) return;
+              job.cpuStage = "CPU önizleme optimize ediliyor";
+              job.cpuPercent = 94;
+              await optimize(draftRaw, draftReady, 16000, {
+                enhanceTextures: false,
+              });
+              if (cancelledJob) return;
+              const draftFile = id + "-Taslak.glb";
+              fs.copyFileSync(
+                draftReady,
+                join(assets, draftFile),
+                fs.constants.COPYFILE_EXCL,
+              );
+              job.previewFile = draftFile;
+              job.cpuStage = "CPU önizleme hazır! (GPU PBR devam ediyor)";
+              job.cpuPercent = 100;
+            })
+            .catch(() => {
+              if (!cancelledJob) {
+                job.cpuStage = "CPU taslağı atlandı · GPU devam ediyor";
+                job.cpuPercent = 100;
+              }
+            });
+
+          const gpuTask = run(trellisExe, trellisArgs, dir, true, "gpu").then(
+            () => {
+              fs.rmSync(join(dir, "base.ply"), { force: true });
+              job.gpuStage = "GPU PBR tamamlandı · Son işleme geçiliyor";
+              job.gpuPercent = 86;
+            },
+          );
+
+          try{ await gpuTask; } finally {
+            // Stop only this job's optional draft if the final result arrived first.
+            killActiveChildren(); await cpuTask;
+          }
+        } else if (hasGpuEng) {
+          const { args: trellisArgs, use1024 } = buildTrellisArgs(
+            true,
+            threadCount,
+          );
+          job.hybrid = true;
+          job.gpuStage = use1024
+            ? "TRELLIS.2 Hibrit (GPU+CPU sched) · 1024 hazırlanıyor"
+            : "TRELLIS.2 Hibrit (GPU+CPU sched) hazırlanıyor";
+          job.cpuStage =
+            "CPU yardımcı iş parçacıkları aktif (" + threadCount + ")";
+          job.cpuPercent = 50;
+          await run(trellisExe, trellisArgs, dir, true, "gpu");
+          fs.rmSync(join(dir, "base.ply"), { force: true });
+        } else {
+          job.stage = "TripoSR CPU (tüm çekirdekler) hazırlanıyor";
+          const modeladoArgs = [
+            "object",
+            img,
+            "-o",
+            glb,
+            "--provider",
+            "cpu",
+            "--models",
+            tripoDir,
+            "--resolution",
+            preset === "fast" ? "192" : "256",
+            "--step",
+            "2",
+            "--smooth",
+            "1",
+          ];
+          if (prep.preMatted) modeladoArgs.push("--keep-background");
+          await run(modeladoExe, modeladoArgs, dir, true, "cpu");
+        }
+      } else if (engine === "gpu") {
+        if (!hasGpuEng) {
+          throw Error(
+            "TRELLIS.2 GPU motoru henüz kurulu değil.\n\nSol paneldeki '⬇ GPU Kur (~19 GB)' düğmesine tıklayıp kur (veya kuruluysa TripoSR CPU motorunu seç).",
+          );
+        }
+        const { args: trellisArgs, use1024 } = buildTrellisArgs(
+          false,
+          threadCount,
         );
+        job.stage = use1024
+          ? "TRELLIS.2 · 1024 Hızlı Netlik GPU hazırlanıyor"
+          : "TRELLIS.2 · Hızlı GPU hazırlanıyor";
+        await run(trellisExe, trellisArgs, dir, true, "gpu");
+        fs.rmSync(join(dir, "base.ply"), { force: true });
+      } else {
+        if (!hasCpuEng) {
+          throw Error(
+            "TripoSR CPU motoru henüz kurulu değil.\n\nGörselden 3D üretmek için '⬇ CPU Kur (~2 GB)' veya '⬇ GPU Kur (~19 GB)' düğmesine tıkla. (Logo/Yazı ve hazır GLB işlemleri kurulum gerekmeden çalışır.)",
+          );
+        }
+        job.stage = "TripoSR · Hızlı üretim hazırlanıyor";
+        const modeladoArgs = [
+          "object",
+          img,
+          "-o",
+          glb,
+          "--provider",
+          data.accelerate ? "auto" : "cpu",
+          "--models",
+          tripoDir,
+          "--resolution",
+          preset === "fast"
+            ? "192"
+            : preset === "normal"
+              ? "256"
+              : preset === "high"
+                ? "320"
+                : "384",
+          "--step",
+          preset === "high" || preset === "ultra" ? "1" : "2",
+          "--smooth",
+          "1",
+        ];
+        if (prep.preMatted) modeladoArgs.push("--keep-background");
+        await run(modeladoExe, modeladoArgs, dir, true, "cpu");
       }
-      job.stage = "TripoSR · Hızlı üretim hazırlanıyor";
-      const modeladoArgs = [
-        "object",
-        img,
-        "-o",
-        glb,
-        "--provider",
-        data.accelerate ? "auto" : "cpu",
-        "--models",
-        tripoDir,
-        "--resolution",
-        preset === "fast"
-          ? "192"
-          : preset === "normal"
-            ? "256"
-            : preset === "high"
-              ? "320"
-              : "384",
-        "--step",
-        preset === "high" || preset === "ultra" ? "1" : "2",
-        "--smooth",
-        "1",
-      ];
-      if (prep.preMatted) modeladoArgs.push("--keep-background");
-      await run(modeladoExe, modeladoArgs, dir, true);
+
+      if (cancelledJob) throw Error("Üretim iptal edildi.");
+      if (cacheKey) {
+        writeCachedGlbAtomic(cacheDir, cacheKey, glb, () => cancelledJob);
+      }
     }
   } else fs.copyFileSync(model(source), glb);
+
+  if (cancelledJob) throw Error("Üretim iptal edildi.");
+
+  const postProcess = async () => {
 
   const rawBudget = Number(data.budget);
   const budget = [12000, 24000, 48000, 64000, 120000, 0].includes(rawBudget)
@@ -622,6 +896,7 @@ async function generate(data) {
   if (mode === "skin") {
     job.stage = "Oyun için sadeleştiriliyor";
     await optimize(glb, light, budget);
+    if (cancelledJob) throw Error("Üretim iptal edildi.");
     job.stage = "SkinTokens · Kemikler tahmin ediliyor";
     const cli = "./engines/skin/runtime/bin/skintokens-cli";
     await run("wsl.exe", [
@@ -651,10 +926,15 @@ async function generate(data) {
   // 6. Static categories (object, building, gear, accessory) — unchanged flow
   job.stage = "Oyun için sadeleştiriliyor";
   await optimize(glb, light, budget);
+  if (cancelledJob) throw Error("Üretim iptal edildi.");
   fs.copyFileSync(light, out);
   const file = id + ".glb";
   fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
   return { file };
+  };
+
+  const result = await postProcess();
+  return { ...result, cacheHit };
 }
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -738,7 +1018,7 @@ const server = createServer(async (req, res) => {
           };
           return send({
             name: "OEMK",
-            version: "1.7.0",
+            version: "1.0.0",
             license: "MIT",
             repo: "https://github.com/jesraus/OEMK",
             installDoc: readDocText("KURULUM.md"),
@@ -860,11 +1140,69 @@ const server = createServer(async (req, res) => {
           const lods = await generateLodFiles(srcPath, assets, stem);
           return send({ lods, files: active() });
         }
+        case "gamecopy": {
+          if (job.busy)
+            throw Error("Üretim sürerken oyun kopyası oluşturulamaz.");
+          const srcName = String(data.file || "");
+          const srcPath = model(srcName);
+          const cfg = resolveGameProfile(data.profile);
+          const stem =
+            srcName
+              .replace(/-Game-(Mobile|Web|Hero)(-\d+)?\.glb$/i, "")
+              .replace(/\.glb$/i, "")
+              .slice(0, 48) || "Model";
+          const tmpOut = join(
+            runDir,
+            "_gc_" +
+              Date.now().toString(36) +
+              "_" +
+              randomBytes(4).toString("hex") +
+              ".glb",
+          );
+          try {
+            const info = await gameCopy(srcPath, tmpOut, cfg.name);
+            let outFile = `${stem}-Game-${cfg.label}.glb`;
+            let n = 1;
+            while (true) {
+              while (
+                fs.existsSync(join(assets, outFile)) ||
+                PROTECTED_ASSETS.has(outFile)
+              ) {
+                outFile = `${stem}-Game-${cfg.label}-${++n}.glb`;
+              }
+              try {
+                fs.copyFileSync(
+                  tmpOut,
+                  join(assets, outFile),
+                  fs.constants.COPYFILE_EXCL,
+                );
+                break;
+              } catch (err) {
+                if (err && err.code === "EEXIST") {
+                  outFile = `${stem}-Game-${cfg.label}-${++n}.glb`;
+                  continue;
+                }
+                throw err;
+              }
+            }
+            return send({
+              file: outFile,
+              profile: info.profile,
+              beforeBytes: info.beforeBytes,
+              afterBytes: info.afterBytes,
+              beforeFaces: info.beforeFaces,
+              afterFaces: info.afterFaces,
+              ms: info.ms,
+            });
+          } finally {
+            fs.rmSync(tmpOut, { force: true });
+          }
+        }
         case "cancel":
           if (!job.busy) return send({ ok: true });
           cancelledJob = true;
           job.stage = "İptal ediliyor…";
-          killActiveChild();
+          killActiveChildren();
           return send({ ok: true });
         case "delete": {
           if (job.busy) throw Error("Üretim sürerken silinemez.");
@@ -896,6 +1234,12 @@ const server = createServer(async (req, res) => {
         case "theme":
           fs.writeFileSync("theme.txt", data.dark ? "dark" : "light");
           return send({ ok: true });
+        case "verify": {
+          const exe = resolve("../OEMK.cmd");
+          if (!fs.existsSync(exe)) throw Error("Bu klasörde OEMK.cmd bulunamadı.");
+          const sha = createHash("sha256").update(fs.readFileSync(exe)).digest("hex");
+          return send({sha,freeGB: (freemem()/1024**3).toFixed(1)});
+        }
         case "hardware":
           if (data.refresh) scanned = scan();
           return send(await scanned);
@@ -928,82 +1272,36 @@ const server = createServer(async (req, res) => {
           });
         }
         case "setup": {
-          const mode = String(data.mode || "menu");
-          const kurPs1 = resolve("..", "Kur.ps1");
-          const bat = resolve("..", "Kurulum.bat");
-          if (mode === "cpu" || mode === "gpu") {
-            if (!fs.existsSync(kurPs1))
-              throw Error("Kur.ps1 klasörde bulunamadı.");
-            const flags =
-              mode === "cpu" ? "-SkipGPU -SkipSkin" : "-SkipSkin";
-            spawn(
-              "cmd.exe",
-              [
-                "/c",
-                "start",
-                "OEMK Kurulum",
-                "powershell.exe",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-NoExit",
-                "-File",
-                kurPs1,
-                ...flags.split(" "),
-              ],
-              { cwd: resolve(".."), detached: true, stdio: "ignore" },
-            ).unref();
-            return send({ ok: true });
-          }
-          if (fs.existsSync(bat)) {
-            spawn("cmd.exe", ["/c", "start", "", bat], {
-              cwd: resolve(".."),
-              detached: true,
-              stdio: "ignore",
-            }).unref();
-            return send({ ok: true });
-          }
-          if (fs.existsSync(kurPs1)) {
-            spawn(
-              "cmd.exe",
-              [
-                "/c",
-                "start",
-                "OEMK Kurulum",
-                "powershell.exe",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-NoExit",
-                "-File",
-                kurPs1,
-                "-SkipGPU",
-                "-SkipSkin",
-              ],
-              { cwd: resolve(".."), detached: true, stdio: "ignore" },
-            ).unref();
-            return send({ ok: true });
-          }
-          throw Error("Kur.ps1 veya Kurulum.bat klasörde bulunamadı.");
+          const mode=data.mode;
+          if(job.busy)throw Error("Önce devam eden işlemin bitmesini bekle.");
+          if(!["cpu","gpu"].includes(mode))throw Error("Bir yöntem seç.");
+          if(availability()[mode])return send({ready:true});
+          const disk=fs.statfsSync(".");
+          if(disk.bavail*disk.bsize < (mode==="cpu"?3:20)*1024**3)throw Error("İndirme için yeterli boş disk alanı yok.");
+          cancelledJob=false;
+          job={busy:true,install:mode,stage:"İndirme başlıyor",percent:2,start:Date.now()};
+          installEngine(mode,run,(stage,percent)=>Object.assign(job,{stage,percent}),()=>cancelledJob)
+           .then(()=>job={busy:false,installed:mode})
+           .catch(e=>job={busy:false,cancelled:cancelledJob,error:cancelledJob?"":"İndirme tamamlanmadı. Bağlantını kontrol et ve tekrar dene. "+e.message.slice(-180)});
+          return send({started:true});
         }
-        case "state":
+        case "state": {
+          const {cpu:hasCpu,gpu:hasGpu}=availability();
           return send({
             job,
             projects: projects(),
             files: active(),
             protected: [...PROTECTED_ASSETS],
             blender: fs.existsSync(blend) ? blenderInfo.version || "Hazır" : "",
-            cpu:
-              fs.existsSync("engines/modelado/modelado-cli.exe") &&
-              fs.existsSync("engines/tripo/triposr-encoder/fp32.onnx"),
-            gpu:
-              fs.existsSync("engines/trellis/trellis-cli.exe") &&
-              fs.existsSync("engines/trellis-models/tex_dec.gguf"),
+            cpu: hasCpu,
+            gpu: hasGpu,
+            hybrid: hasCpu && hasGpu,
             birefnet:
               fs.existsSync("engines/trellis/trellis-cli.exe") &&
               fs.existsSync("engines/trellis-models/birefnet.gguf"),
             skin: fs.existsSync("engines/skin/runtime/bin/skintokens-cli"),
           });
+        }
         case "make":
           if (job.busy) throw Error("Mevcut üretim tamamlanana kadar bekle.");
           cancelledJob = false;
@@ -1017,7 +1315,8 @@ const server = createServer(async (req, res) => {
                   file: result.file,
                   variants: result.variants || null,
                   warning: result.warning || "",
-                  info: result.info || "",
+                  info: job.fallback || result.info || "",
+                  cacheHit: Boolean(result.cacheHit),
                   start: job.start,
                 }),
             )
@@ -1029,12 +1328,13 @@ const server = createServer(async (req, res) => {
                   cancelled: cancelledJob,
                   error: cancelledJob ? "" : e.message,
                   info: cancelledJob ? "Üretim iptal edildi." : "",
+                  cacheHit: false,
                   start: job.start,
                 }),
             );
           return send(job);
         case "add": {
-          let dir = await run(resolve("../OEMK.exe"), ["--folder"]);
+          let dir = await run("powershell.exe",["-NoProfile","-STA","-File",resolve("folder.ps1")]);
           if (dir) addProject(dir);
           return send({ dir });
         }
@@ -1100,7 +1400,17 @@ server.on("error", (err) => {
   );
   process.exit(1);
 });
-server.listen(port, "127.0.0.1");
+server.listen(port, "127.0.0.1",()=>{
+ port=server.address().port;
+ origin="http://127.0.0.1:"+port;
+ if(desktop){
+   console.log(origin);
+   const edge=join(process.env["ProgramFiles(x86)"]||"C:/Program Files (x86)","Microsoft/Edge/Application/msedge.exe");
+   const setup=fs.existsSync(edge)?[edge,["--app="+origin,"--window-size=1440,930"]]:["explorer.exe",[origin]];
+   const browser=spawn(...setup,{detached:true,stdio:"ignore"});
+   browser.on("error",()=>console.log(origin)); browser.unref();
+ }
+});
 setInterval(() => {
   if (!job.busy && Date.now() - last > 180000) process.exit(0);
 }, 20000).unref();

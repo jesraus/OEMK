@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="token" content="@@token@@" />
-    <title>OEMK · 3D Atölye</title>
+    <title>OEMK · Model Atölyesi</title>
     <script>
       if (localStorage.getItem("theme") === "dark")
         document.documentElement.classList.add("dark");
@@ -23,34 +23,37 @@
   </head>
   <body>
     <header>
-      <img src="/OEMK.png" width="43" height="43" /><strong>OEMK</strong
-      ><span class="bar"></span><span>3D Atölye</span><span class="push"></span
+      <img src="/OEMK.png" width="38" height="38" alt="OEMK" /><strong>OEMK</strong
+      ><span class="bar"></span><span>3D Model Atölyesi</span><span class="push"></span
       ><small id="status">Motorlar kontrol ediliyor</small
-      ><button id="about" title="Açık kaynak, kurulum ve esinlenilen kaynaklar">
-        ⓘ Açık Kaynak</button
-      ><button id="theme">☾ Karanlık mod</button
-      ><button id="help">? &nbsp; Kılavuz</button
+      ><button id="gallery">Modellerim</button><button id="about" title="Açık kaynak, kurulum ve esinlenilen kaynaklar">
+        Destek ve güvenlik</button
+      ><button id="theme">Karanlık mod</button
+      ><button id="help">Kılavuz</button
       ><button id="quit" title="Yerel sunucuyu kapat">Çıkış</button>
     </header>
-    <div class="sys">
-      <button id="machine">Donanım taranıyor…</button
-      ><button id="compare">Modelleri karşılaştır ↗</button>
+    <div class="sys"><button id="recommend" title="Önerilen seçeneği kullan">Bilgisayar inceleniyor…</button>
+      <button id="machine">Bilgisayar inceleniyor…</button
+      ><button id="compare">Modelleri karşılaştır</button>
     </div>
     <main>
       <aside class="left">
-        <h2><b>1</b> Model oluştur</h2>
-        <label
-          >Ne üreteceksin?
-          <select id="kind">
-            <option value="object">Genel nesne</option>
-            <option value="building">Ev ve yapı</option>
-            <option value="gear">Ekipman</option>
-            <option value="accessory">Aksesuar</option>
-            <option value="logo">Logo ve amblem</option>
-            <option value="text">Harf ve yazı</option>
-            <option value="character">Karakter ve canlı</option>
-          </select>
-        </label>
+        <h2><b>1</b> Kaynak</h2>
+        <div class="row kind-name-row">
+          <label
+            >Tür
+            <select id="kind">
+              <option value="object">Genel nesne</option>
+              <option value="building">Ev ve yapı</option>
+              <option value="gear">Ekipman</option>
+              <option value="accessory">Aksesuar</option>
+              <option value="logo">Logo ve amblem</option>
+              <option value="text">Harf ve yazı</option>
+              <option value="character">Karakter ve canlı</option>
+            </select>
+          </label>
+          <label>Model adı<input id="name" value="Ev" maxlength="36" /></label>
+        </div>
         <div id="textControls" hidden>
           <label>Yazı<input id="words" value="OEMK" maxlength="32" /></label>
           <div class="row">
@@ -74,85 +77,65 @@
             accept="image/png,image/jpeg,image/webp,image/svg+xml,.glb,model/gltf-binary"
             multiple
             hidden
-          /><img src="/assets/Ev.png" id="preview" /><span
-            ><strong id="label">Görsel / GLB seç</strong
-            ><em>PNG, JPG, WebP, SVG veya .GLB</em
+          /><img src="/assets/Ev.png" id="preview" alt="Seçili görsel" /><span
+            ><strong id="label">Görsel veya model seç</strong
+            ><em>Resim (PNG, JPG, WebP, SVG) veya hazır model (.glb)</em
             ><em id="example">Örnek ev seçili</em></span
           ></label
         >
         <div id="rating">Ölçülüyor…</div>
         <div class="quick-tools">
-          <button id="bgRemoveBtn" class="link" hidden>
-            ✨ AI Arka Plan Sil (BiRefNet)
+          <button
+            id="bgRemoveBtn"
+            class="link"
+            title="Arka planı otomatik temizler"
+            hidden
+          >
+            Arka planı sil
           </button>
-          <button id="cleanPropsBtn" class="link" hidden>
-            ✂ El/sırt eşyası çıkar (2D)
+          <button
+            id="cleanPropsBtn"
+            class="link"
+            title="Model üretmeden önce görseldeki eşyayı fırçayla temizle"
+            hidden
+          >
+            El veya sırt eşyasını sil
           </button>
         </div>
-        <label>Model adı<input id="name" value="Ev" maxlength="36" /></label>
-        <label id="engineLabel"
-          >Üretim motoru<select id="engine">
-            <option value="gpu">TRELLIS.2 · GPU PBR (En Net · Önerilen)</option>
-            <option value="cpu">TripoSR · Hızlı CPU (Taslak)</option>
-            <option value="base">Açık modeli işle</option>
-          </select></label
-        >
+        <div class="row engine-quality-row">
+          <label id="engineLabel"
+            >Çalışma şekli<select id="engine">
+              <option value="gpu" selected>Ekran kartı tabanlı</option>
+              <option value="cpu">İşlemci tabanlı</option>
+              <option value="hybrid">Karma</option>
+              <option value="base">Hazır modeli kullan</option>
+            </select></label
+          >
+          <label id="qualityLabel"
+            >Ayrıntı<select id="quality">
+              <option value="fast">Taslak</option>
+              <option selected value="normal">Dengeli</option>
+              <option value="high">Ayrıntılı</option>
+              <option value="ultra">En ayrıntılı</option>
+            </select></label
+          >
+        </div>
+        <div id="hybridBadge" class="hybrid-badge">
+          Ekran kartı renkleri ve küçük ayrıntıları işler.
+        </div>
         <div id="setupNotice" class="setup-notice" hidden>
           <span id="setupText"
-            >Görselden 3D üretim motoru henüz kurulu değil.</span
+            >Görselden model üretme motoru henüz kurulu değil.</span
           >
           <div class="row">
             <button id="runSetupCpu" type="button" class="link">
-              ⬇ CPU Kur (~2 GB)
+              İndir · Yaklaşık 2 GB
             </button>
             <button id="runSetupGpu" type="button" class="link">
-              ⬇ GPU Kur (~19 GB)
+              İndir · Yaklaşık 17 GB
             </button>
           </div>
         </div>
-        <label id="qualityLabel"
-          >Netlik / Hız Profili<select id="quality">
-            <option value="fast">Turbo · 512 / 1K (~25 sn)</option>
-            <option selected value="normal">
-              Hızlı PBR · 512 / 2K + Normal (~45 sn)
-            </option>
-            <option value="high">Yüksek · 1024 / 2K Netlik (~2 dk)</option>
-            <option value="ultra">Ultra · 1024 + 4K xatlas (~5 dk)</option>
-          </select></label
-        >
-        <div id="trellisTune" class="tune-box" hidden>
-          <label
-            >Detay bağlılığı (Guidance)<select id="guidance">
-              <option value="normal">Dengeli (standart)</option>
-              <option selected value="sharp">Keskin detay (önerilen)</option>
-              <option value="max">Maksimum sadakat</option>
-            </select></label
-          >
-          <div class="row seed-row">
-            <label
-              >Tohum (Seed)<input
-                id="seed"
-                type="number"
-                min="1"
-                max="2147483647"
-                placeholder="Rastgele"
-            /></label>
-            <button id="randSeed" type="button" title="Rastgele tohum üret">
-              🎲
-            </button>
-            <label
-              >Varyant<select id="varCount" title="Farklı tohumlarla çoklu aday üret">
-                <option value="1">1</option>
-                <option value="2">2 aday</option>
-                <option value="3">3 aday</option>
-              </select></label
-            >
-          </div>
-        </div>
-        <label id="accelerateWrap" class="check-row" hidden
-          ><input type="checkbox" id="accelerate" /> DirectML GPU hızlandırma
-          (TripoSR · deneysel)</label
-        >
         <div id="flatSettings" hidden>
           <label id="maskLabel"
             >Şekli ayır<select id="mask">
@@ -179,58 +162,130 @@
         <div id="charSettings" hidden>
           <label id="modeLabel"
             >Karakter çıktısı<select id="mode">
-              <option value="both">Tümü · Orijinal + Rig + İskelet</option>
-              <option value="human">Uyarlanmış rig + 10 hareket</option>
-              <option value="skeleton">Sadece iskelet · 10 hareket</option>
-              <option value="original">Orijinal GLB (değiştirmeden)</option>
-              <option value="skin">SkinTokens · Otomatik iskelet</option>
+              <option value="both">Hepsi · Ham + Hareketli + İskelet</option>
+              <option value="human">Hareketli karakter (10 hareket)</option>
+              <option value="skeleton">Yalnız iskelet (10 hareket)</option>
+              <option value="original">Değiştirmeden ham model</option>
+              <option value="skin">Otomatik iskelet (deneysel)</option>
             </select></label
           >
           <label id="propLockLabel"
-            >Eşya işleme (El / Sırt)<select id="propLock">
-              <option value="none">Koru (serbest eller)</option>
-              <option value="left">Sol ele kilitle</option>
-              <option value="right">Sağ ele kilitle</option>
-              <option value="remove">El/sırt eşyasını çıkar (temiz karakter)</option>
-              <option value="detach">El/sırt eşyasını ayır (ayrı -Props.glb)</option>
+            >El / sırt eşyası<select id="propLock">
+              <option value="none">Olduğu gibi bırak</option>
+              <option value="left">Sol ele sabitle</option>
+              <option value="right">Sağ ele sabitle</option>
+              <option value="remove">Eşyayı kaldır (temiz karakter)</option>
+              <option value="detach">Eşyayı ayrı dosya yap (-Props.glb)</option>
             </select></label
           >
-          <label class="check-row"
-            ><input type="checkbox" id="mixamo" /> Mixamo / Unity Humanoid kemik
-            adları (<code>mixamorig:</code>)</label
-          >
-          <details id="jointTune">
-            <summary>Eklem ince ayarı (isteğe bağlı)</summary>
-            <label
-              >Omuz genişliği <output id="adjShOut">0%</output
-              ><input type="range" id="adjSh" min="-15" max="15" value="0"
-            /></label>
-            <label
-              >Kalça yüksekliği <output id="adjHipOut">0%</output
-              ><input type="range" id="adjHip" min="-15" max="15" value="0"
-            /></label>
-            <label
-              >Diz yüksekliği <output id="adjKneeOut">0%</output
-              ><input type="range" id="adjKnee" min="-15" max="15" value="0"
-            /></label>
-          </details>
         </div>
+        <details id="advancedSettings" class="acc">
+          <summary>Gelişmiş ayarlar</summary>
+          <div class="acc-body">
+            <label
+              id="budgetLabel"
+              title="Modelin yüzeyini oluşturan küçük üçgen sayısı. Az üçgen daha hafif dosya, çok üçgen daha fazla ayrıntı verir."
+              >Yüzey ayrıntısı (üçgen)<select id="budget">
+                <option value="12000">12.000 · Telefon</option>
+                <option value="24000">24.000 · Oyun</option>
+                <option value="48000">48.000 · Ayrıntılı</option>
+                <option selected value="64000">64.000 · Yüksek</option>
+                <option value="120000">120.000 · Çok yüksek</option>
+                <option value="0">Orijinali koru</option>
+              </select></label
+            >
+            <div id="trellisTune" class="tune-box" hidden>
+              <label
+                >Görsele bağlılık (Guidance)<select id="guidance">
+                  <option value="normal">Dengeli (standart)</option>
+                  <option selected value="sharp">Keskin ayrıntı (önerilen)</option>
+                  <option value="max">En yüksek bağlılık</option>
+                </select></label
+              >
+              <div class="row seed-row">
+                <label
+                  >Başlangıç sayısı (Seed)<input
+                    id="seed"
+                    type="number"
+                    min="1"
+                    max="2147483647"
+                    value="42"
+                    placeholder="Boş = rastgele"
+                /></label>
+                <button
+                  id="randSeed"
+                  type="button"
+                  title="Rastgele başlangıç sayısı üret (boş bırakırsan her seferinde rastgele olur)"
+                >
+                  Rastgele
+                </button>
+                <label
+                  >Deneme<select
+                    id="varCount"
+                    title="Farklı başlangıç sayılarıyla birden fazla aday üret"
+                  >
+                    <option value="1">1</option>
+                    <option value="2">2 aday</option>
+                    <option value="3">3 aday</option>
+                  </select></label
+                >
+              </div>
+            </div>
+            <label id="accelerateWrap" class="check-row" hidden
+              ><input type="checkbox" id="accelerate" /> Ekran kartı desteği
+              (deneysel)</label
+            >
+            <label id="forceFreshWrap" class="check-row"
+              ><input type="checkbox" id="forceFresh" /> Eski kaydı kullanma
+              (önbelleği atla)</label
+            >
+            <div id="charAdvanced" hidden>
+              <label class="check-row"
+                ><input type="checkbox" id="mixamo" /> Mixamo / Unity kemik adları
+                (<code>mixamorig:</code>)</label
+              >
+              <details id="jointTune">
+                <summary>Eklem ince ayarı</summary>
+                <label
+                  >Omuz genişliği <output id="adjShOut">0%</output
+                  ><input type="range" id="adjSh" min="-15" max="15" value="0"
+                /></label>
+                <label
+                  >Kalça yüksekliği <output id="adjHipOut">0%</output
+                  ><input type="range" id="adjHip" min="-15" max="15" value="0"
+                /></label>
+                <label
+                  >Diz yüksekliği <output id="adjKneeOut">0%</output
+                  ><input type="range" id="adjKnee" min="-15" max="15" value="0"
+                /></label>
+              </details>
+            </div>
+          </div>
+        </details>
         <p id="hint">Tek bir nesne seç. Arka plan sade olmalı.</p>
-        <label id="budgetLabel"
-          >Hedef üçgen sayısı<select id="budget">
-            <option value="12000">12.000 · Mobil</option>
-            <option value="24000">24.000 · Oyun</option>
-            <option value="48000">48.000 · Detaylı</option>
-            <option selected value="64000">64.000 · Yüksek Netlik</option>
-            <option value="120000">120.000 · Stüdyo</option>
-            <option value="0">Orijinali koru (En Net)</option>
-          </select></label
-        >
-        <button class="primary" id="make">✦ &nbsp; Model üret</button>
-        <div id="progressWrap" hidden>
-          <div id="progress"></div>
-          <div class="progress-track"><div id="progressFill"></div></div>
-          <button id="cancelMake" class="danger-btn">✕ Üretimi iptal et</button>
+        <div class="sticky-cta">
+          <button class="primary" id="make">Model üret</button>
+          <div id="progressWrap" hidden>
+            <div id="progress"></div>
+            <div class="progress-track"><div id="progressFill"></div></div>
+            <div id="hybridLanes" class="hybrid-lanes" hidden>
+              <div class="lane-row">
+                <span class="lane-tag cpu">Taslak · İşlemci</span>
+                <span id="cpuStage">Bekliyor…</span>
+              </div>
+              <div class="progress-track thin">
+                <div id="cpuFill" class="fill-cpu"></div>
+              </div>
+              <div class="lane-row">
+                <span class="lane-tag gpu">Son model · Ekran kartı</span>
+                <span id="gpuStage">Bekliyor…</span>
+              </div>
+              <div class="progress-track thin">
+                <div id="gpuFill" class="fill-gpu"></div>
+              </div>
+            </div>
+            <button id="cancelMake" class="danger-btn">Üretimi iptal et</button>
+          </div>
         </div>
         <div id="queueBox" hidden>
           <div class="queue-head">
@@ -242,26 +297,29 @@
         <div id="warning" hidden role="status"></div>
       </aside>
       <section>
-        <div class="viewport" id="view">
+        <div class="viewport" id="view"><div id="look"><button id="surface" class="on">Renkli</button><button id="clay">Yalın</button><button id="expandView" title="Önizlemeyi büyüt">⛶</button></div>
           <div class="viewtop">
             <div>
-              <small>3D ÖNİZLEME</small>
+              <small>MODEL ÖNİZLEME</small>
               <h1 id="title">OEMK</h1>
             </div>
-            <button id="reset" title="Kamerayı sıfırla">⟳ &nbsp; Ortala</button>
+            <button id="reset" title="Kamerayı sıfırla">Ortala</button>
           </div>
           <div id="arenaHud" hidden>
             <span class="arena-keys"
-              >WASD Yürü · Shift Koş · Space Zıpla · C Çömel · F Vur · T Hasar</span
+              >WASD Yürü · Shift Koş · Boşluk Zıpla · C Çömel · F Vur · T Hasar</span
             >
             <div class="arena-btns">
-              <button id="arenaHit">⚔ Vur</button>
-              <button id="arenaJump">⬆ Zıpla</button>
-              <button id="arenaDmg">💥 Hasar al</button>
-              <button id="arenaReset">↺ Sıfırla</button>
+              <button id="arenaHit">Vur</button>
+              <button id="arenaJump">Zıpla</button>
+              <button id="arenaDmg">Hasar al</button>
+              <button id="arenaReset">Sıfırla</button>
             </div>
             <div class="arena-socket">
-              <select id="arenaPropSel" title="Karaktere takılacak eşya/silah"></select>
+              <select
+                id="arenaPropSel"
+                title="Karaktere takılacak eşya/silah"
+              ></select>
               <select id="arenaSocketSel" title="Bağlantı kemiği">
                 <option value="RightHand">Sağ El</option>
                 <option value="LeftHand">Sol El</option>
@@ -275,26 +333,33 @@
                 value="100"
                 title="Eşya ölçeği"
               />
-              <button id="arenaAttach">⚔ Tak</button>
+              <button id="arenaAttach">Tak</button>
             </div>
           </div>
           <div class="tools">
-            <button id="arenaBtn" hidden>🎮 Deneme Sahnesi</button
+            <button id="arenaBtn" hidden>Deneme sahnesi</button
             ><button id="bone" disabled>İskelet</button
-            ><button id="wire">Tel kafes</button
+            ><button
+              id="wire"
+              title="Modelin yüzeyini oluşturan küçük üçgen çizgilerini göster"
+            >
+              Tel kafes</button
             ><button id="spin">Döndür</button
-            ><button id="record360" title="360° dönen WebM vitrin videosu kaydet">
-              🎬 360°</button
-            ><button id="snap" title="Mevcut görünümü PNG olarak kaydet">
-              PNG kaydet
+            ><button
+              id="record360"
+              title="Modelin etrafında dönen kısa video (WebM) kaydet"
+            >
+              360° video</button
+            ><button id="snap" title="Mevcut görünümü resim (PNG) olarak kaydet">
+              Resim kaydet
             </button>
           </div>
         </div>
         <div class="player">
           <h2><b>2</b> <span id="inspectTitle">Modeli incele</span></h2>
           <div id="variants" class="variants" hidden>
-            <button data-variant="original">Orijinal</button
-            ><button data-variant="rigged">Uyarlanmış</button
+            <button data-variant="original">Ham model</button
+            ><button data-variant="rigged">Hareketli</button
             ><button data-variant="skeleton">İskelet</button
             ><button data-variant="props" hidden>Eşyalar</button>
           </div>
@@ -329,79 +394,189 @@
         </div>
       </section>
       <aside class="right">
-        <h2>Model arşivi</h2>
+        <h2><b>3</b> Oyuna aktar</h2>
         <select id="library" aria-label="Model arşivi"></select>
-        <div class="row archive-actions">
-          <button id="renameModel" title="Seçili modelin adını değiştir">
-            ✎ Ad değiştir</button
-          ><button id="deleteModel" title="Seçili modeli arşivden sil">
-            🗑 Sil
-          </button>
-        </div>
         <div id="variantTag" hidden></div>
         <div class="info">
-          <div><span>Üçgen</span><strong id="faces">—</strong></div>
-          <div><span>Boyut</span><strong id="size">—</strong></div>
-          <div><span id="statA">Kemik</span><strong id="bones">—</strong></div>
-          <div>
-            <span id="statB">Animasyon</span><strong id="anims">—</strong>
+          <div
+            title="Modelin yüzeyini oluşturan küçük üçgen sayısı. Az üçgen daha hafif dosya, çok üçgen daha fazla ayrıntı verir."
+          >
+            <span>Üçgen</span><strong id="faces">—</strong>
+          </div>
+          <div
+            title="Dosyanın kapladığı alan (MB = megabayt). Küçük dosya telefon ve web oyunlarında daha rahat açılır."
+          >
+            <span>Boyut</span><strong id="size">—</strong>
+          </div>
+          <div
+            title="Karakterde hareket eklemi sayısı, sabit modelde parça sayısı."
+          >
+            <span id="statA">Kemik</span><strong id="bones">—</strong>
+          </div>
+          <div
+            title="Karakterde hazır hareket sayısı, sabit modelde yüzey resmi (doku) veya kalınlık."
+          >
+            <span id="statB">Hareket</span><strong id="anims">—</strong>
           </div>
         </div>
-        <details id="pbrStudio">
-          <summary>🎨 PBR & Işık Stüdyosu</summary>
-          <label
-            >Işık ortamı<select id="envPreset">
-              <option value="studio">Stüdyo (dengeli)</option>
-              <option value="daylight">Gün ışığı (parlak)</option>
-              <option value="rim">Dramatik Rim (keskin kenar)</option>
-              <option value="neon">Gece / Neon (oyun)</option>
-            </select></label
+        <div class="game-copy-card" id="gameCopyBox">
+          <div class="gc-head">
+            <strong>Oyun kopyası</strong>
+            <span class="gc-badge">Daha küçük dosya</span>
+          </div>
+          <div
+            class="profile-picker"
+            id="gameProfile"
+            role="radiogroup"
+            aria-label="Oyun kopyası profili"
           >
-          <label
-            >Doku keskinliği <output id="pbrSharpOut">1.0</output
-            ><input type="range" id="pbrSharp" min="0" max="200" value="100"
-          /></label>
-          <label
-            >Kabartma (Normal) <output id="pbrNormOut">0.60</output
-            ><input type="range" id="pbrNorm" min="0" max="160" value="60"
-          /></label>
-          <label
-            >Canlılık / Kontrast <output id="pbrSatOut">1.08</output
-            ><input type="range" id="pbrSat" min="60" max="160" value="108"
-          /></label>
-          <label
-            >Pürüzlülük (Roughness) <output id="pbrRoughOut">0.55</output
-            ><input type="range" id="pbrRough" min="5" max="100" value="55"
-          /></label>
-          <label
-            >Metallik <output id="pbrMetalOut">0.10</output
-            ><input type="range" id="pbrMetal" min="0" max="100" value="10"
-          /></label>
-          <button id="savePbr" class="link">
-            💾 Ayarları yeni GLB’ye kaydet
+            <label
+              class="profile-opt"
+              title="Telefon için en küçük dosya. Hedef: 12.000 üçgen, 1024 piksel resim."
+            >
+              <input type="radio" name="gameProfile" value="mobile" />
+              <span><b>Telefon</b><small>12k · 1024</small></span>
+            </label>
+            <label
+              class="profile-opt"
+              title="Web için boyut ve görünüm dengesi. Hedef: 28.000 üçgen, 1536 piksel resim."
+            >
+              <input type="radio" name="gameProfile" value="web" checked />
+              <span><b>Web</b><small>28k · 1536</small></span>
+            </label>
+            <label
+              class="profile-opt"
+              title="Yakından görünen ana modeller için daha çok ayrıntı. Hedef: 55.000 üçgen, 2048 piksel resim."
+            >
+              <input type="radio" name="gameProfile" value="hero" />
+              <span><b>Yakın plan</b><small>55k · 2048</small></span>
+            </label>
+          </div>
+          <p id="gameProfileHint" class="gc-hint">
+            Web için dengeli boyut · Hedef: 28 bin üçgen, 1536 px resim
+          </p>
+          <button id="gameCopy" type="button" class="gc-btn">
+            Kopya hazırla
           </button>
+          <div id="gameCopyResult" class="gc-result" hidden>
+            <div class="gc-metrics">
+              <div
+                title="Dosya boyutu (MB = megabayt). Küçük boyut daha kolay yüklenir."
+              >
+                <span>Boyut</span>
+                <strong id="gcBytes">—</strong>
+              </div>
+              <div
+                title="Yüzeyi oluşturan küçük üçgen sayısı. Daha az üçgen oyunu hafifletir."
+              >
+                <span>Üçgen</span>
+                <strong id="gcFaces">—</strong>
+              </div>
+            </div>
+            <div class="gc-summary" id="gcSummary"></div>
+            <div class="gc-switch" role="group" aria-label="Sürüm karşılaştır">
+              <button id="gcShowOrig" type="button">Orijinal</button>
+              <button id="gcShowCopy" type="button">Oyun kopyası</button>
+            </div>
+          </div>
+        </div>
+        <div class="transfer-card">
+          <a
+            id="download"
+            class="btn-download"
+            download
+            title="Model dosyasını (.glb) bilgisayarına indir"
+            >Modeli indir (.glb)</a
+          >
+          <div class="project-field">
+            <div class="field-head">
+              <label for="projects">Oyun projesi (Three.js)</label>
+              <button class="link inline-link" id="add">+ Klasör ekle</button>
+            </div>
+            <select id="projects"></select>
+            <p id="dir"></p>
+          </div>
+          <button id="export" class="primary">Projeye aktar</button>
+          <p class="subtle-note">
+            Model ve yükleme kodu eklenir. Oyun kodun değişmez.
+          </p>
+        </div>
+        <details id="moreFormats" class="acc">
+          <summary>Diğer dosya türleri (Blender, OBJ, STL)</summary>
+          <div class="acc-body">
+            <div class="row">
+              <button id="blender">Blender’da aç</button>
+              <button id="blend">Blender dosyası (.blend)</button>
+            </div>
+            <div class="row fmt-row">
+              <button id="dlObj" title="Yaygın model dosyası (OBJ) olarak indir">
+                OBJ</button
+              ><button
+                id="dlStl"
+                title="Yazıcı ve çizim dosyası (STL) olarak indir"
+              >
+                STL</button
+              ><button
+                id="makeLods"
+                title="Uzak görünüm için daha hafif kopyalar üretir (LOD1: 16 bin, LOD2: 5 bin üçgen)"
+              >
+                Uzak kopya (LOD)
+              </button>
+            </div>
+          </div>
         </details>
-        <div class="row">
-          <a id="download" download>↓ &nbsp; GLB indir</a
-          ><button id="blender">Blender’da aç</button>
-        </div>
-        <button id="blend">↓ &nbsp; Blender dosyası (.blend)</button>
-        <div class="row fmt-row">
-          <button id="dlObj" title="Wavefront OBJ olarak indir">↓ OBJ</button
-          ><button id="dlStl" title="3D Baskı / CAD STL olarak indir">
-            ↓ STL</button
-          ><button id="makeLods" title="LOD1 (16K) + LOD2 (5K) üret">
-            LOD Paketi
-          </button>
-        </div>
-        <button class="link" id="folder">Dosyayı klasörde göster ↗</button>
-        <hr />
-        <h2><b>3</b> Oyuna aktar</h2>
-        <label>Three.js projesi<select id="projects"></select></label>
-        <p id="dir"></p>
-        <button class="link" id="add">＋ Proje klasörü ekle</button>
-        <button id="export" class="primary">Projeye aktar &nbsp; →</button>
-        <p>Model ve yükleme kodu eklenir. Oyun kodun değişmez.</p>
+        <details id="pbrStudio" class="acc">
+          <summary>Yüzey ve ışık ayarları</summary>
+          <div class="acc-body">
+            <label
+              >Işık ortamı<select id="envPreset">
+                <option value="studio">Stüdyo (dengeli)</option>
+                <option value="daylight">Gün ışığı (parlak)</option>
+                <option value="rim">Kenar ışığı (dramatik)</option>
+                <option value="neon">Gece / Neon</option>
+              </select></label
+            >
+            <label title="Yüzey resmindeki ayrıntıları belirginleştirir"
+              >Yüzey netliği <output id="pbrSharpOut">1.0</output
+              ><input type="range" id="pbrSharp" min="0" max="200" value="100"
+            /></label>
+            <label
+              title="Yüzeydeki girinti ve çıkıntı hissini ayarlar (Normal)"
+              >Yüzey kabartması <output id="pbrNormOut">0.60</output
+              ><input type="range" id="pbrNorm" min="0" max="160" value="60"
+            /></label>
+            <label
+              >Renk canlılığı <output id="pbrSatOut">1.08</output
+              ><input type="range" id="pbrSat" min="60" max="160" value="108"
+            /></label>
+            <label
+              title="Yüzeyin ne kadar mat veya parlak görüneceğini ayarlar (Roughness)"
+              >Matlık <output id="pbrRoughOut">0.55</output
+              ><input type="range" id="pbrRough" min="5" max="100" value="55"
+            /></label>
+            <label
+              title="Yüzeyin metalik parlaklığını ayarlar (Metalness)"
+              >Metal görünümü <output id="pbrMetalOut">0.10</output
+              ><input type="range" id="pbrMetal" min="0" max="100" value="10"
+            /></label>
+            <button id="savePbr" class="link">
+              Ayarları yeni dosyaya kaydet (.glb)
+            </button>
+          </div>
+        </details>
+        <details id="archiveManage" class="acc">
+          <summary>Arşiv yönetimi</summary>
+          <div class="acc-body">
+            <div class="row archive-actions">
+              <button id="renameModel" title="Seçili modelin adını değiştir">
+                Ad değiştir</button
+              ><button id="deleteModel" title="Seçili modeli arşivden sil">
+                Sil
+              </button>
+            </div>
+            <button class="link" id="folder">Dosyayı klasörde göster</button>
+          </div>
+        </details>
       </aside>
     </main>
     <dialog id="dialog">
@@ -414,15 +589,15 @@
     </dialog>
     <dialog id="propDialog" class="wide">
       <button id="propClose">✕</button>
-      <h2>Görselden el/sırt eşyası çıkar (2D)</h2>
+      <h2>Görselden el veya sırt eşyasını sil</h2>
       <p>
-        Karakterin elindeki silah, asa veya sırtındaki çanta/pelerin gibi
-        parçaları 3D üretimden önce silgiyle temizleyebilir ya da otomatik
-        çıkıntı temizlemeyi deneyebilirsin.
+        Karakterin elindeki silah, asa veya sırtındaki çanta gibi parçaları
+        model üretmeden önce silgiyle temizleyebilir ya da otomatik temizlemeyi
+        deneyebilirsin.
       </p>
       <div class="prop-bar">
         <button id="toolErase" class="on">Silgi (Çıkar)</button>
-        <button id="toolWand">🪄 Sihirli değnek</button>
+        <button id="toolWand">Sihirli değnek</button>
         <button id="toolRestore">Geri getir</button>
         <label class="prop-size"
           ><span id="brushLbl">Fırça</span> <output id="brushOut">28</output>
@@ -438,7 +613,7 @@
       <div class="row prop-actions">
         <button id="propCancel">Vazgeç</button>
         <button id="propApply" class="primary">
-          ✓ Temizlenmiş görseli uygula
+          Temizlenmiş görseli uygula
         </button>
       </div>
     </dialog>

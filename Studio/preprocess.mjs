@@ -1,4 +1,6 @@
+import { cpus } from "node:os";
 import sharp from "sharp";
+sharp.concurrency(Math.max(2, cpus().length));
 
 /**
  * Prepares an input image for faster and higher-detail 3D reconstruction:
