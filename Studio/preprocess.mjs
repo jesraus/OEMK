@@ -66,8 +66,9 @@ export async function prepareInputImage(src, dst, opts = {}) {
     }
     const tw = trimmed.info.width || w;
     const th = trimmed.info.height || h;
-    const innerMax = Math.round(maxSize * 0.84);
-    const upscaledTarget = Math.max(tw, th) < 640 ? Math.min(innerMax, 860) : innerMax;
+    // 10% breathing margin (0.80 fill) ensures tall hats/boots/hands never clip 3D voxel bounds
+    const innerMax = Math.round(maxSize * 0.80);
+    const upscaledTarget = Math.max(tw, th) < 640 ? Math.min(innerMax, 820) : innerMax;
     const scale =
       Math.max(tw, th) > innerMax
         ? innerMax / Math.max(tw, th)
@@ -78,7 +79,7 @@ export async function prepareInputImage(src, dst, opts = {}) {
     const rh = Math.max(1, Math.round(th * scale));
     const side = Math.min(
       maxSize,
-      Math.max(256, Math.round(Math.max(rw, rh) / 0.84)),
+      Math.max(256, Math.round(Math.max(rw, rh) / 0.80)),
     );
     const padX = Math.max(0, side - rw);
     const padY = Math.max(0, side - rh);
@@ -88,7 +89,8 @@ export async function prepareInputImage(src, dst, opts = {}) {
       fit: "fill",
       kernel: "lanczos3",
     });
-    if (scale > 1.05) pipe = pipe.sharpen({ sigma: 0.75, m1: 0.5, m2: 1.2 });
+    // Gentle micro-clarity only when upscaling small inputs (avoids DINOv3 halo ringing)
+    if (scale > 1.2) pipe = pipe.sharpen({ sigma: 0.55, m1: 0.3, m2: 0.7 });
     await pipe
       .extend({
         top,
@@ -244,9 +246,9 @@ function ensureTangents(doc, mat) {
 export async function enhanceGlbTextures(doc, opts = {}) {
   const root = doc.getRoot();
   const mats = root.listMaterials();
-  const sharpenAmt = Math.max(0, Math.min(2.5, Number(opts.sharpen ?? 1.0)));
-  const strength = Math.max(0, Math.min(4.0, Number(opts.normalStrength ?? 1.65)));
-  const normalScale = Math.max(0, Math.min(2.0, Number(opts.normalScale ?? 0.52)));
+  const sharpenAmt = Math.max(0, Math.min(2.5, Number(opts.sharpen ?? 0.45)));
+  const strength = Math.max(0, Math.min(4.0, Number(opts.normalStrength ?? 1.2)));
+  const normalScale = Math.max(0, Math.min(2.0, Number(opts.normalScale ?? 0.38)));
   const saturation = Math.max(0.4, Math.min(2.0, Number(opts.saturation ?? 1.0)));
   const contrast = Math.max(0.6, Math.min(1.6, Number(opts.contrast ?? 1.0)));
   const roughness =
@@ -271,7 +273,12 @@ export async function enhanceGlbTextures(doc, opts = {}) {
     if (!rawImg || rawImg.byteLength < 64) continue;
 
     // 1. Edge-preserving sharpen + saturation/contrast tuning on baseColorTexture
+    const meta = await sharp(Buffer.from(rawImg)).metadata();
     let pipe = sharp(Buffer.from(rawImg));
+    // Strip unused alpha channel on opaque materials to avoid 2x-4x bloated RGBA PNGs
+    if (meta.hasAlpha && mat.getAlphaMode() === "OPAQUE") {
+      pipe = pipe.removeAlpha();
+    }
     if (Math.abs(saturation - 1.0) > 0.01) {
       pipe = pipe.modulate({ saturation });
     }
@@ -285,8 +292,14 @@ export async function enhanceGlbTextures(doc, opts = {}) {
         m2: 0.65 + sharpenAmt * 0.9,
       });
     }
-    const sharpenedPng = await pipe.png({ compressionLevel: 2 }).toBuffer();
-    baseTex.setImage(new Uint8Array(sharpenedPng)).setMimeType("image/png");
+    const isWebp = String(baseTex.getMimeType() || "").toLowerCase() === "image/webp";
+    const sharpenedBuf = isWebp
+      ? await pipe.webp({ quality: 88, effort: 5 }).toBuffer()
+      : await pipe.png({ compressionLevel: 8, adaptiveFiltering: true }).toBuffer();
+    baseTex
+      .setImage(new Uint8Array(sharpenedBuf))
+      .setMimeType(isWebp ? "image/webp" : "image/png");
+    const sharpenedPng = sharpenedBuf;
     enhancedCount++;
 
     // 2. Synthesize or rebuild tangent-space micro normal map (capped at 1024px for 4x-16x faster generation)
@@ -342,7 +355,7 @@ export async function enhanceGlbTextures(doc, opts = {}) {
         const normalPng = await sharp(rgb, {
           raw: { width: w, height: h, channels: 3 },
         })
-          .png({ compressionLevel: 2 })
+          .png({ compressionLevel: 8, adaptiveFiltering: true })
           .toBuffer();
         const existingNormal = mat.getNormalTexture();
         if (existingNormal) {

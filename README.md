@@ -4,16 +4,23 @@
 
 Bir fotoğrafı, logoyu veya yazıyı oyununda kullanabileceğin üç boyutlu bir modele dönüştür. Karaktere iskelet ekle, hareketlerini dene ve modeli telefon ya da tarayıcı için küçült. Çalışmaların bilgisayarında kalır.
 
-**[Windows için indir · 89,35 MB](https://github.com/jesraus/OEMK/releases/latest/download/OEMK-Windows.zip)**  ·  [Başlangıç](KURULUM.md)  ·  [VirusTotal · başlatıcı](https://www.virustotal.com/gui/file/d7272fa1f805b223bb09a552b77a9e7abf8579210ee39035853b9f1b3e0b8b2c)  ·  [Güvenlik ve dosya özetleri](GUVENLIK.md)  ·  [Destek](https://www.instagram.com/nuveworks/)
+**[Windows için indir · 90,62 MB](https://github.com/jesraus/OEMK/releases/latest/download/OEMK-Windows.zip)**  ·  [Başlangıç](KURULUM.md)  ·  [VirusTotal · başlatıcı](https://www.virustotal.com/gui/file/d7272fa1f805b223bb09a552b77a9e7abf8579210ee39035853b9f1b3e0b8b2c)  ·  [Güvenlik ve dosya özetleri](GUVENLIK.md)  ·  [Destek](https://www.instagram.com/nuveworks/)
 
 ![OEMK çalışma alanı ve örnek sahil evi](docs/atolye.png)
 
 ## İlk modelini hazırla
 
 1. ZIP dosyasını tamamen çıkar. **OEMK.cmd** dosyasına çift tıkla. Hesap açman veya başka bir siteden program yüklemen gerekmez.
-2. **Kaynak** bölümünde görsel, yazı veya hazır model seç. Ev, ekipman, aksesuar, logo ve karakter için farklı seçenekler bulunur.
-3. **Modeli incele** bölümünde modeli döndür. Renkli ve yalın görünümler arasında geç. Karakterde iskeleti ve hareketleri kontrol et.
-4. **Oyuna aktar** bölümünden **Telefon**, **Web** veya **Yakın plan** seçip **Kopya hazırla** düğmesine bas. Kaynak dosyan korunur. İki sürüm arasında geçiş yapabilir, boyutları karşılaştırabilirsin.
+2. Sol taraftan **Karakter**, **Nesne**, **Ev/Yapı**, **Ekipman**, **Aksesuar**, **Logo** veya **Yazı** seç. Elinde model varsa üstten **Hazır GLB** seç.
+3. Görseli ekle. Gerekirse arka planı temizle, sonucu kontrol edip **Uygula** düğmesine bas. Modeli oluşturduktan sonra orta alanda döndürerek incele.
+4. Sağdan **Küçük GLB indir** veya oyun klasörünü seçip **Projeye aktar** düğmesine bas.
+
+## 22 Aralık güncellemesi
+
+- Önce ne yükleyeceğini seç. Örnek görseller doğru açıyı bulmana yardım eder.
+- Arka planı sildikten sonra yakınlaş, renge tıkla veya silinecek yerin çevresini çiz. **Geri getir** ile eksik kısmı boya. Ayakkabıya yapışan zemini **Ayağın altını temizle** ile düzelt.
+- **İskeleti yenile** ile ham modeli saklanan karakterin hareketlerini yeniden hazırla.
+- Three.js için küçük kopya aktarımında varsayılan sınır 300 KB. Daha büyük dosya otomatik gönderilmez.
 
 **Neden ayrı indirmeler var?** Hazır GLB dosyaları, yazı, logo ve küçültme ilk açılışta çalışır. Fotoğraftan üç boyutlu model üretimi için gereken büyük dosyalar tercih ettiğin yönteme bağlıdır. OEMK bunları onayınla indirir. Bir yöntemi indirdikten sonra o yöntem çevrimdışı çalışır.
 
@@ -31,13 +38,14 @@ Bir fotoğrafı, logoyu veya yazıyı oyununda kullanabileceğin üç boyutlu bi
 
 ## Oyunda daha küçük dosyalar
 
-| Profil | Üçgen hedefi | Renk dokusu üst sınırı | 34,37 MB’lık bir denemede |
-|---|---:|---:|---:|
-| Telefon | 12.000 | 1024 px | 2,34 MB |
-| Web | 28.000 | 1536 px | 4,37 MB |
-| Yakın plan | 55.000 | 2048 px | 7,43 MB |
+**Kopya hazırla** seçtiğin ayrıntı düzeyini dener. Dosya boyutunu kesin olarak sınırlamak istiyorsan **Oyun dosyası sınırı** alanını kullan. **Küçük GLB indir** ve **Projeye küçük kopyayı gönder** bu sınıra uyar. Dosya sığmazsa 500 veya 850 KB deneyebilirsin. **Seçili modeli olduğu gibi indir** seçili dosyayı küçültmeden verir.
 
-Boyutlar bir modelde ölçüldü. Küçültme yüzeyin yönünü ve dokunun modele nasıl oturduğunu hesaba katar. Doku sınırları, eklemler ve küçük parçalar nedeniyle üçgen hedefleri aşılabilir. Şeffaf malzemelerin saydamlık bilgisi korunur. Oyun kopyası oluşturmak için yapay zekâ tekrar çalışmaz.
+| Three.js denemesi | Boyut | Kemik | Hareket |
+|---|---:|---:|---:|
+| Hareketli karakter | 460.208 bayt | 19 | 10 |
+| Mikro kopya | 196.628 bayt | 19 | 10 |
+
+Bu örnekte boyut %57 azaldı. Sonuç modelin yüzeyine ve dokularına göre değişir. Küçültme sırasında görselden tekrar model üretilmez. Sıkıştırılmış GLB için Three.js yükleyicisinde MeshoptDecoder gerekir. Otomatik aktarılan yükleme modülü bu ayarı içerir.
 
 ## Karakter ve hareket
 

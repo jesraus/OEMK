@@ -1,8 +1,16 @@
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createArena } from "/arena.js";
+import { clearFooting } from "/floor.js";
+async function createGltfLoader() {
+  await MeshoptDecoder.ready;
+  const loader = new GLTFLoader();
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  return loader;
+}
 const $ = (s) => document.getElementById(s);
 async function api(name, data = {}) {
   const r = await fetch("/api/" + name, {
@@ -37,11 +45,38 @@ $("copy").onclick = async () => {
   $("copy").textContent = "Kopyalandı";
   setTimeout(() => ($("copy").textContent = "Kodu kopyala"), 1700);
 };
-$("help").onclick = () =>
-  dialog(
-    "OEMK nasıl kullanılır?",
-    "1. Görsel seç\nSol üstten türünü belirle, sade arka planlı bir resim veya hazır model (.glb) seç.\n\n2. Modeli üret\nİşlemci basit bir model, ekran kartı renkli ve ayrıntılı bir model hazırlar. Karma önce taslağı gösterir, ardından son modeli getirir.\n\n3. Küçük kopya hazırla\nSağdaki Oyun kopyası kartından Telefon, Web veya Yakın plan seçip oyuna uygun hafif bir kopya oluştur.\n\n4. İndir veya projeye aktar\nModeli bilgisayarına indir ya da oyun klasörünü seçip tek tıkla projene aktar.",
-  );
+function openUploadGuide(tab = null) {
+  const k = $("kind").value;
+  const target =
+    tab || (k === "character" ? "char" : flat() ? "kb" : "obj");
+  for (const btn of $("guideDialog").querySelectorAll(".guide-tabs button")) {
+    btn.classList.toggle("on", btn.dataset.guide === target);
+  }
+  for (const pane of $("guideDialog").querySelectorAll(".guide-pane")) {
+    pane.hidden = pane.id !== "guidePane-" + target;
+  }
+  if (!$("guideDialog").open) $("guideDialog").showModal();
+}
+$("help").onclick = () => openUploadGuide();
+$("openGuideBtn").onclick = () => openUploadGuide();
+$("guideClose").onclick = () => $("guideDialog").close();
+for (const btn of $("guideDialog").querySelectorAll(".guide-tabs button")) {
+  btn.onclick = () => openUploadGuide(btn.dataset.guide);
+}
+$("guideTryChar").onclick = () => {
+  custom = null;
+  cleanedImage = false;
+  chooseKind("character");
+  $("guideDialog").close();
+  toast("Örnek karakter seçildi — A-pose kadrajı inceleyebilirsin");
+};
+$("guideTryObj").onclick = () => {
+  custom = null;
+  cleanedImage = false;
+  chooseKind("building");
+  $("guideDialog").close();
+  toast("Örnek ev seçildi");
+};
 function item(parent,tag,text,cls=""){
  const el=document.createElement(tag);el.className=cls;el.textContent=text;parent.append(el);return el;
 }
@@ -66,12 +101,14 @@ const engineNames={cpu:"İşlemci tabanlı",gpu:"Ekran kartı tabanlı",hybrid:"
 function recommendation(){
  const h=machine,ram=h.installed||h.ram||0;
  if (!state.cpu&&!state.gpu)return ["cpu","İşlemci için yaklaşık 2 GB gerekir. Hazır modeller, logo ve yazı hemen çalışır."];
- const fits=state.gpu && h.gpu && h.vram>=7.5 && h.vfree>=5;
- if(fits && state.cpu && h.cores>=8 && ram>=24 && h.free>=10)
-   return ["hybrid","İki işi birlikte yapmak için yeterli boş bellek var."];
- if(fits && ram>=14 && h.free>=3)return ["gpu","Ekran kartın ayrıntılı yüzeylere uygun."];
- if(state.cpu)return ["cpu",h.free<3?"Boş bellek az. Önce açık uygulamaları azalt.":"İşlemciyle basit bir taslak hazırlayabilirsin."];
- return ["gpu","Yalnızca ekran kartı seçeneği kurulu. Önce hızlı önizlemeyi dene."];
+ // TRELLIS.2 streams GGUF weights directly onto NVIDIA VRAM (Windows Standby cache keeps FreePhysicalMemory low even on 16GB PCs)
+ const fits=state.gpu && (!h.gpu || (h.vram>=6 && (h.vfree>=3.5 || !h.vfree)));
+ if(fits && state.cpu && h.cores>=8 && ram>=24 && h.free>=8)
+   return ["hybrid","İki işi birlikte yapmak için yeterli bellek var."];
+ if(fits)return ["gpu","Ekran kartın ayrıntılı bir model için uygun."];
+ if(state.gpu)return ["gpu","Ekran kartı seçeneği kurulu. Boş belleği kontrol et."];
+ if(state.cpu)return ["cpu","Yalnızca işlemci (kaba taslak) kurulu. Net modeller için Ekran kartı paketini kur."];
+ return ["gpu","Ekran kartı seçeneği önerilir."];
 }
 let userChoice=false;
 function chooseEngine(key){
@@ -84,7 +121,10 @@ function showRecommendation(){
  const [key,why]=recommendation();
  const btn=$("recommend");
  btn.hidden=flat();btn.textContent=scanning?"Bilgisayar inceleniyor…":"Öneri  ·  "+engineNames[key];btn.title=why;
- if(!scanning&&!flat()&&!userChoice&&!custom&&$("engine").value!=="base"&&!state.job?.busy&&$("engine").value!==key){
+ // Never silently downgrade a working GPU selection to low-quality CPU TripoSR!
+ const cur=$("engine").value;
+ const curInstalled=(cur==="gpu"&&state.gpu)||(cur==="cpu"&&state.cpu)||(cur==="hybrid"&&state.gpu&&state.cpu)||cur==="base";
+ if(!scanning&&!flat()&&!userChoice&&!custom&&cur!=="base"&&!state.job?.busy&&cur!==key&&(!curInstalled||key==="gpu")){
    $("engine").value=key;settings();
  }
 }
@@ -98,7 +138,70 @@ function toast(text) {
 }
 let custom = null,
   typed = false,
-  cleanedImage = false;
+  cleanedImage = false,
+  kindChosen = false;
+const kindLabels = {
+  character: "Karakter",
+  object: "Nesne",
+  building: "Ev/Yapı",
+  gear: "Ekipman",
+  accessory: "Aksesuar",
+  logo: "Logo",
+  text: "Yazı",
+};
+function requireKindBeforeUpload() {
+  if (kindChosen || $("engine").value === "base") return true;
+  const left = document.querySelector("aside.left");
+  if (left) left.scrollTo({ top: 0, behavior: "smooth" });
+  const gate = $("kindGate");
+  if (gate) {
+    gate.classList.remove("kind-shake");
+    void gate.offsetWidth;
+    gate.classList.add("kind-shake");
+    setTimeout(() => gate.classList.remove("kind-shake"), 500);
+  }
+  toast("Önce yukarıdan ne yükleyeceğini seç (Karakter, Nesne, Ev/Yapı…)");
+  return false;
+}
+function syncKindGate() {
+  const eng = $("engine").value;
+  const k = $("kind").value;
+  const isBase = eng === "base" && !flat();
+  const locked = !kindChosen && !isBase;
+  const gate = $("kindGate");
+  const badge = $("kindChosenBadge");
+  if (gate) {
+    gate.hidden = isBase;
+    gate.classList.toggle("needs-pick", locked);
+  }
+  if (badge) {
+    badge.textContent = kindChosen ? "✓ " + (kindLabels[k] || k) : "Seçilmedi";
+    badge.classList.toggle("picked", kindChosen);
+  }
+  $("upload").disabled = locked;
+  $("drop").classList.toggle("locked", locked);
+  if (locked) {
+    $("preview").hidden = true;
+    $("rating").hidden = true;
+    if ($("uploadTip")) $("uploadTip").hidden = true;
+    $("label").textContent = "🔒 Önce yukarıdan görsel türünü seç";
+    if ($("dropSub"))
+      $("dropSub").textContent =
+        "Karakter, Nesne, Ev/Yapı, Ekipman, Aksesuar, Logo veya Yazı seçmeden yükleme açılamaz.";
+    $("example").textContent = "Tür seçimi bekleniyor";
+  } else if (isBase) {
+    $("label").textContent = "Hazır model (.glb) yükle";
+    if ($("dropSub"))
+      $("dropSub").textContent = "Bilgisayardan .glb dosyası seç veya sürükle";
+  } else {
+    $("label").textContent = custom
+      ? "Görsel veya model değiştir"
+      : "Görsel seç veya sürükle";
+    if ($("dropSub"))
+      $("dropSub").textContent =
+        "Seçili tür: " + (kindLabels[k] || k) + " · PNG, JPG, WebP, SVG veya .glb";
+  }
+}
 let scanning=true;
 let machine = {},
   state = {},
@@ -185,6 +288,47 @@ function measure() {
   sharp = Math.round(
     100 * (1 - Math.exp(-Math.sqrt(total / Math.max(1, count)) / 22)),
   );
+  // Live upload quality & framing tip
+  const tip = $("uploadTip");
+  if (tip && !flat() && $("engine").value !== "base") {
+    let bTotal = 0,
+      bTrans = 0;
+    for (let x = 0; x < 420; x += 2) {
+      bTotal += 2;
+      if (pix[x * 4 + 3] < 24) bTrans++;
+      if (pix[(419 * 420 + x) * 4 + 3] < 24) bTrans++;
+    }
+    for (let y = 0; y < 420; y += 2) {
+      bTotal += 2;
+      if (pix[(y * 420) * 4 + 3] < 24) bTrans++;
+      if (pix[(y * 420 + 419) * 4 + 3] < 24) bTrans++;
+    }
+    const hasCleanBg = bTrans / Math.max(1, bTotal) >= 0.45;
+    const nw = img.naturalWidth || 420;
+    const nh = img.naturalHeight || 420;
+    const aspect = nw / Math.max(1, nh);
+    const msgs = [];
+    if (!hasCleanBg) {
+      msgs.push("Arka plan şeffaf değil — üretmeden önce 'Arka planı sil' ile temizle.");
+    }
+    if (Math.min(nw, nh) < 380) {
+      msgs.push("Görsel küçük (" + nw + "×" + nh + "); daha yüksek çözünürlük daha net doku verir.");
+    }
+    if ($("kind").value === "character" && (aspect > 1.35 || aspect < 0.42)) {
+      msgs.push("Karakter tam boy önden A-pose olmalı (rehbere bak).");
+    }
+    if (msgs.length) {
+      tip.textContent = msgs[0];
+      tip.classList.add("warn");
+      tip.hidden = false;
+    } else {
+      tip.textContent = "Şeffaf ve temiz görsel — 3B model üretimi için hazır.";
+      tip.classList.remove("warn");
+      tip.hidden = false;
+    }
+  } else if (tip) {
+    tip.hidden = true;
+  }
   info();
 }
 $("preview").onload = measure;
@@ -281,9 +425,17 @@ function drawText() {
 for (const key of ["words", "font", "ink"]) $(key).oninput = drawText;
 $("drawText").onclick = drawText;
 $("depth").oninput = () => ($("amount").textContent = "%" + $("depth").value);
-function chooseKind(k) {
+function chooseKind(k, explicit = true) {
+  if (explicit) kindChosen = true;
   $("kind").value = k;
+  syncStudioNav();
   typed = false;
+  if($("engine").value==="base" && !flat() && current && k==="character"){
+    $("mode").value="both";
+    settings();
+    setArenaMode(currentHasBones && !currentIsSkeletonOnly);
+    return;
+  }
   if (k === "text") {
     drawText();
     if (state.files?.includes("Yazi.glb")) load("Yazi.glb");
@@ -309,8 +461,8 @@ function chooseKind(k) {
   )
     $("mode").value = "both";
   $("budget").value =
-    { gear: 64000, accessory: 24000, building: 120000, character: 64000 }[k] ||
-    64000;
+    { gear: 24000, accessory: 12000, building: 48000, character: 24000 }[k] ||
+    24000;
   settings();
   if (k === "character" && currentHasBones && !currentIsSkeletonOnly) {
     $("arenaBtn").hidden = false;
@@ -321,6 +473,79 @@ function chooseKind(k) {
   }
 }
 $("kind").onchange = () => chooseKind($("kind").value);
+function syncStudioNav() {
+  const k = $("kind").value;
+  const eng = $("engine").value;
+  for (const b of document.querySelectorAll("#kindPills button")) {
+    b.classList.toggle("on", kindChosen && b.dataset.kind === k);
+  }
+  const activeWs =
+    eng === "base"
+      ? "base"
+      : kindChosen && ["logo", "text"].includes(k)
+        ? "flat"
+        : kindChosen && k === "character"
+          ? "char"
+          : "img";
+  for (const b of document.querySelectorAll("#modeTabs button")) {
+    b.classList.toggle("on", b.dataset.ws === activeWs);
+  }
+  const q = $("quality").value;
+  if ($("pillControls")) {
+    $("pillControls").hidden = flat() || eng === "base";
+  }
+  for (const b of document.querySelectorAll("#enginePills button")) {
+    b.classList.toggle("on", b.dataset.eng === eng);
+    if (b.dataset.eng === "hybrid") b.disabled = !(state.cpu && state.gpu);
+  }
+  const isGpu = eng === "gpu" || eng === "hybrid";
+  const etaMap = {fast:"Önizle", normal:"Önerilen", high:"Daha yavaş", ultra:"En yavaş"};
+  for (const b of document.querySelectorAll("#qualityPills button")) {
+    b.classList.toggle("on", b.dataset.q === q);
+    const sm = b.querySelector("small");
+    if (sm && etaMap[b.dataset.q]) sm.textContent = etaMap[b.dataset.q];
+  }
+  syncKindGate();
+}
+for (const b of document.querySelectorAll("#enginePills button")) {
+  b.onclick = () => {
+    if (b.disabled) return;
+    userChoice = true;
+    $("engine").value = b.dataset.eng;
+    settings();
+  };
+}
+for (const b of document.querySelectorAll("#qualityPills button")) {
+  b.onclick = () => {
+    $("quality").value = b.dataset.q;
+    settings();
+  };
+}
+for (const b of document.querySelectorAll("#kindPills button")) {
+  b.onclick = () => chooseKind(b.dataset.kind);
+}
+for (const b of document.querySelectorAll("#modeTabs button")) {
+  b.onclick = () => {
+    const ws = b.dataset.ws;
+    if (ws === "char") {
+      chooseKind("character");
+    } else if (ws === "flat") {
+      chooseKind("logo");
+    } else if (ws === "base") {
+      userChoice = true;
+      $("engine").value = "base";
+      settings();
+    } else {
+      if ($("engine").value === "base") $("engine").value = state.gpu ? "gpu" : "cpu";
+      if (kindChosen) {
+        chooseKind(["logo", "text", "character"].includes($("kind").value) ? "object" : $("kind").value, true);
+      } else {
+        settings();
+      }
+    }
+    syncStudioNav();
+  };
+}
 function settings() {
   const k = $("kind").value;
   const m = $("mode").value;
@@ -329,20 +554,34 @@ function settings() {
   $("flatSettings").hidden = !flat();
   $("maskLabel").hidden = typed;
   $("engineLabel").hidden = flat();
+  const useSaved=$("engine").value==="base" && !flat();
+  const locked = !kindChosen && !useSaved;
+  $("preview").hidden=useSaved || locked;
+  $("rating").hidden=useSaved || locked;
+  if(useSaved || locked) $("uploadTip").hidden=true;
+  $("example").textContent=locked?"Tür seçimi bekleniyor":useSaved?"Arşivdeki model seçili":typed?"Yazı seçili":custom?.name || "Örnek görsel";
   $("budgetLabel").hidden =
     flat() || (isChar && ["original", "skeleton"].includes(m));
   $("qualityLabel").hidden = flat() || $("engine").value === "base";
   const qOpts = $("quality").options;
-  const qLabels = {
-    fast: "Taslak",
-    normal: "Dengeli",
-    high: "Ayrıntılı",
-    ultra: "En ayrıntılı",
-  };
-  for (const opt of qOpts) {
-    if (qLabels[opt.value]) opt.textContent = qLabels[opt.value];
-  }
   const eng = $("engine").value;
+  const isGpuMode = eng === "gpu" || eng === "hybrid";
+  const qLabels = isGpuMode
+    ? {
+        fast: "Taslak (~30 sn)",
+        normal: "Dengeli (~55 sn)",
+        high: "Ayrıntılı · 1024 (~2 dk)",
+        ultra: "En ayrıntılı (~3 dk)",
+      }
+    : {
+        fast: "Taslak (~20 sn)",
+        normal: "Dengeli (~35 sn)",
+        high: "Ayrıntılı (~55 sn)",
+        ultra: "En ayrıntılı (~90 sn)",
+      };
+  for (const opt of qOpts) {
+    if (qLabels[opt.value]) opt.textContent = qLabels[opt.value].split(" (~")[0];
+  }
   const engMissing =
     !flat() &&
     ((eng === "gpu" && !state.gpu) ||
@@ -351,14 +590,17 @@ function settings() {
   $("setupNotice").hidden = !engMissing;
   $("runSetupCpu").hidden=!!state.cpu||eng!=="cpu"; $("runSetupGpu").hidden=!!state.gpu||eng!=="gpu";
   const engineNotes = {
-    cpu: "İşlemci basit bir model hazırlar. Güçlü ekran kartı gerekmez.",
-    gpu: "Ekran kartı renkleri ve küçük ayrıntıları işler.",
+    cpu: state.gpu
+      ? "İşlemci şekli hızlıca denemek içindir. İnce ayrıntılar için ekran kartını seç."
+      : "İşlemci basit bir taslak model hazırlar. Net dokular için ekran kartı önerilir.",
+    gpu: "Ekran kartı renkleri ve küçük yüzey ayrıntılarını işler.",
     hybrid:
       "İşlemci taslağı gösterir. Ekran kartı aynı anda ayrıntılı modeli hazırlar.",
     base: "Yeni model üretmez. Seçili hazır modeli düzenler veya dönüştürür.",
   };
   $("hybridBadge").hidden = flat();
   $("hybridBadge").textContent = engineNotes[eng] || "";
+  $("hybridBadge").classList.toggle("warn-cpu", eng === "cpu" && Boolean(state.gpu));
   if (engMissing) {
     $("setupText").textContent =
       !state.gpu && !state.cpu
@@ -371,10 +613,11 @@ function settings() {
   }
   $("accelerateWrap").hidden = flat() || eng !== "cpu";
   $("trellisTune").hidden = flat() || !["gpu", "hybrid"].includes(eng);
-  $("bgRemoveBtn").hidden =
-    flat() || $("engine").value === "base" || !state.birefnet;
-  $("cleanPropsBtn").hidden = !isChar || $("engine").value === "base";
-  $("charSettings").hidden = !isChar;
+  $("bgRemoveBtn").hidden = flat() || $("engine").value === "base" || locked;
+  $("cleanPropsBtn").hidden = flat() || $("engine").value === "base" || locked;
+  if ($("openGuideBtn")) $("openGuideBtn").hidden = $("engine").value === "base";
+  $("charSettings").hidden = !isChar || locked;
+  $("trimFloorWrap").hidden=locked||!isChar||!["both","human"].includes(m)||$("propLock").value!=="none";
   if ($("charAdvanced")) $("charAdvanced").hidden = !isChar;
   $("propLockLabel").hidden =
     !isChar || !["both", "human", "skeleton", "original"].includes(m);
@@ -398,12 +641,19 @@ function settings() {
     text: "Yazını yaz ya da harf resmi yükle. Kalınlık uzun kenara göre ayarlanır.",
     character: charDescriptions[m] || charDescriptions.both,
   };
-  $("hint").textContent = descriptions[k];
-  $("make").textContent = engMissing ? "Gerekli dosyaları indir" : flat()
-    ? "Kalınlık ver ve üret"
-    : $("engine").value === "base"
-      ? "Hazır modeli işle"
-      : "Model üret";
+  $("hint").textContent = locked
+    ? "Önce yukarıdan ne yükleyeceğini seç (Karakter, Nesne, Ev/Yapı, Ekipman, Aksesuar, Logo veya Yazı)."
+    : descriptions[k];
+  $("make").textContent = engMissing
+    ? "Gerekli dosyaları indir"
+    : locked
+      ? "Önce yukarıdan tür seç"
+      : flat()
+        ? "✦ Kalınlık ver ve üret"
+        : $("engine").value === "base"
+          ? "✦ Hazır modeli işle"
+          : "✦ 3B Model üret";
+  syncStudioNav();
   info();
 }
 $("engine").onchange = $("mode").onchange = $("propLock").onchange = settings;
@@ -425,24 +675,12 @@ $("randSeed").onclick = () => {
   $("seed").value = String(Math.floor(100000 + Math.random() * 899999));
 };
 $("bgRemoveBtn").onclick = async () => {
-  const btn = $("bgRemoveBtn");
-  btn.disabled = true;
-  const oldTxt = btn.textContent;
-  btn.textContent = "Arka plan siliniyor…";
+  if (!requireKindBeforeUpload()) return;
+  const btn=$("bgRemoveBtn"), oldTxt=btn.textContent;
+  btn.disabled=true;
   try {
-    let image = $("preview").src;
-    if (!image.startsWith("data:")) {
-      image = await read(await (await fetch(image)).blob());
-    }
-    const r = await api("bgremove", { image });
-    cleanedImage = true;
-    typed = false;
-    const curName = $("name").value.trim() || "Model";
-    custom = { src: r.image, name: curName };
-    $("preview").src = r.image;
-    $("example").textContent = "Arka plan temizlendi";
-    toast("Arka plan temizlendi");
-    settings();
+    await openMaskEditor();
+    await autoMask(false);
   } finally {
     btn.disabled = false;
     btn.textContent = oldTxt;
@@ -545,10 +783,11 @@ async function upload(fileOrList) {
   if (/\.glb$/i.test(first.name) || first.type === "model/gltf-binary") {
     return importGlbFile(first);
   }
+  if (!requireKindBeforeUpload()) return;
   const prep = await prepareImageFile(first);
   typed = false;
   cleanedImage = false;
-  custom = { src: prep.src, name: prep.name };
+  custom = { src: prep.src, original:prep.src, name: prep.name };
   $("preview").src = prep.src;
   $("label").textContent = "Görsel veya model değiştir";
   $("example").textContent = prep.orig.slice(0, 22);
@@ -573,31 +812,98 @@ async function upload(fileOrList) {
       toast(batchQueue.length + " ek görsel toplu kuyruğa eklendi");
   }
 }
-$("upload").onchange = (e) => upload(e.target.files);
+$("upload").onchange = (e) => {
+  upload(e.target.files);
+  e.target.value = "";
+};
+$("drop").addEventListener("click", (e) => {
+  if (!kindChosen && $("engine").value !== "base") {
+    e.preventDefault();
+    requireKindBeforeUpload();
+  }
+});
 $("drop").ondragover = (e) => e.preventDefault();
 $("drop").ondrop = (e) => {
   e.preventDefault();
-  upload(e.dataTransfer.files);
+  const files = e.dataTransfer?.files;
+  if (!files?.length) return;
+  const isGlb = /\.glb$/i.test(files[0].name) || files[0].type === "model/gltf-binary";
+  if (!isGlb && !requireKindBeforeUpload()) return;
+  upload(files);
 };
+window.addEventListener("paste", (e) => {
+  const items = e.clipboardData?.files;
+  if (!items?.length) return;
+  const img = [...items].find((f) => f.type?.startsWith("image/"));
+  if (!img) return;
+  if (!requireKindBeforeUpload()) return;
+  upload([img]);
+});
 
 // 2D Interactive Prop / Accessory Cleaner (hand & back items before 3D generation)
 const propCanvas = $("propCanvas");
 const propCtx = propCanvas.getContext("2d", { willReadFrequently: true });
 let propOrigCanvas = null;
 let propUndoStack = [];
-let propTool = "erase";
+let propTool = "erase", lasso=null;
 let propDrawing = false;
-let propLast = null;
+let propLast = null, propRedoStack=[], panStart=null, dragKey=false, maskZoom=1;
+let maskSource="", maskSession=0, maskBusy=false, beforeCompare=null;
+const wrapMask=$("propCanvasWrap");
+function historyMask(from,to){
+ if(maskBusy || !from.length)return;
+ to.push(propCtx.getImageData(0,0,propCanvas.width,propCanvas.height));
+ propCtx.putImageData(from.pop(),0,0);updateUndo();
+}
+function updateUndo(){
+ $("propUndo").disabled=!propUndoStack.length;
+ $("propRedo").disabled=!propRedoStack.length;
+}
+function setZoom(z, event){
+ const rect=propCanvas.getBoundingClientRect(), wrap=wrapMask.getBoundingClientRect();
+ if(!wrap.width)return;
+ const px=event?.clientX??(wrap.left+wrap.width/2), py=event?.clientY??(wrap.top+wrap.height/2);
+ const fx=(px-rect.left)/Math.max(1,rect.width), fy=(py-rect.top)/Math.max(1,rect.height);
+ maskZoom=Math.min(10,Math.max(1,z));
+ const ratio=Math.min((wrapMask.clientWidth-4)/propCanvas.width,(wrapMask.clientHeight-4)/propCanvas.height)*maskZoom;
+ propCanvas.style.width=Math.round(propCanvas.width*ratio)+"px";
+ propCanvas.style.height=Math.round(propCanvas.height*ratio)+"px";
+ const next=propCanvas.getBoundingClientRect();
+ wrapMask.scrollLeft+=next.left+fx*next.width-px;
+ wrapMask.scrollTop+=next.top+fy*next.height-py;
+ $("zoomFit").textContent=maskZoom===1?"Sığdır":Math.round(maskZoom*100)+" %";
+}
+$("zoomIn").onclick=()=>setZoom(maskZoom*1.45);
+$("zoomOut").onclick=()=>setZoom(maskZoom/1.45);
+$("zoomFit").onclick=()=>setZoom(1);
+$("panTool").onclick=()=>setPropTool("pan");
+wrapMask.addEventListener("wheel",e=>{
+ e.preventDefault();setZoom(maskZoom*(e.deltaY<0?1.2:1/1.2),e)
+},{passive:false});
+window.addEventListener("resize",()=>{if($("propDialog").open)setZoom(maskZoom)});
+$("maskCompare").onpointerdown=e=>{
+ if(maskBusy||beforeCompare)return;
+ e.currentTarget.setPointerCapture(e.pointerId);
+ beforeCompare=propCtx.getImageData(0,0,propCanvas.width,propCanvas.height);
+ propCtx.clearRect(0,0,propCanvas.width,propCanvas.height);
+ propCtx.drawImage(propOrigCanvas,0,0);
+};
+$("maskCompare").onlostpointercapture=()=>{
+ if(beforeCompare)propCtx.putImageData(beforeCompare,0,0);
+ beforeCompare=null;
+};
 
 function pushPropUndo() {
   propUndoStack.push(
     propCtx.getImageData(0, 0, propCanvas.width, propCanvas.height),
   );
-  if (propUndoStack.length > 15) propUndoStack.shift();
+  const cap=Math.max(3,Math.min(20,Math.floor(64000000/(4*propCanvas.width*propCanvas.height))));
+  if(propUndoStack.length>cap)propUndoStack.shift();
+  propRedoStack=[];updateUndo();
 }
 
 function paintPropStroke(x0, y0, x1, y1) {
-  const r = Math.max(3, Number($("brushSize").value) || 28);
+  const r = Math.max(0.6, Number($("brushSize").value)*propCanvas.width/Math.max(1,propCanvas.getBoundingClientRect().width));
   const dist = Math.hypot(x1 - x0, y1 - y0);
   const steps = Math.max(1, Math.ceil(dist / (r * 0.35)));
   for (let s = 0; s <= steps; s++) {
@@ -613,6 +919,7 @@ function paintPropStroke(x0, y0, x1, y1) {
       propCtx.fill();
     } else if (propOrigCanvas) {
       propCtx.clip();
+      propCtx.clearRect(x-r,y-r,2*r,2*r);
       propCtx.drawImage(propOrigCanvas, 0, 0);
     }
     propCtx.restore();
@@ -627,6 +934,158 @@ function propCanvasCoords(e) {
   ];
 }
 
+function perceptualDist(r1, g1, b1, r2, g2, b2) {
+  const rm = (r1 + r2) * 0.5;
+  const dr = r1 - r2;
+  const dg = g1 - g2;
+  const db = b1 - b2;
+  return Math.sqrt(
+    (2 + rm / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rm) / 256) * db * db,
+  );
+}
+
+function despeckleCanvas() {
+  const w = propCanvas.width,
+    h = propCanvas.height;
+  const total = w * h;
+  const imgData = propCtx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const alpha = new Uint8Array(total);
+  for (let i = 0; i < total; i++) {
+    const a = d[i * 4 + 3];
+    alpha[i] = a < 28 ? 0 : a > 232 ? 255 : a;
+  }
+  const labels = new Int32Array(total).fill(-1);
+  const sizes = [];
+  const q = new Int32Array(total);
+  let cid = 0,
+    maxSz = 0;
+  for (let i = 0; i < total; i++) {
+    if (alpha[i] < 96 || labels[i] !== -1) continue;
+    let hd = 0,
+      tl = 0;
+    labels[i] = cid;
+    q[tl++] = i;
+    while (hd < tl) {
+      const cur = q[hd++];
+      const x = cur % w,
+        y = (cur - x) / w;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= h) continue;
+        const row = ny * w;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nx = x + dx;
+          if (nx < 0 || nx >= w) continue;
+          const ni = row + nx;
+          if (alpha[ni] >= 96 && labels[ni] === -1) {
+            labels[ni] = cid;
+            q[tl++] = ni;
+          }
+        }
+      }
+    }
+    sizes.push(tl);
+    if (tl > maxSz) maxSz = tl;
+    cid++;
+  }
+  let removed = 0;
+  const minKeep = Math.max(40, Math.round(maxSz * 0.015));
+  const keptMask = new Uint8Array(total);
+  for (let i = 0; i < total; i++) {
+    const l = labels[i];
+    if (l >= 0 && sizes[l] >= minKeep) {
+      keptMask[i] = 1;
+    } else if (l >= 0) {
+      alpha[i] = 0;
+    }
+  }
+  for (let c = 0; c < sizes.length; c++) if (sizes[c] < minKeep) removed++;
+  // Dilate keptMask by 2px so orphan faint edge halos vanish
+  let mask = keptMask;
+  for (let pass = 0; pass < 2; pass++) {
+    const next = new Uint8Array(mask);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        if (mask[i]) continue;
+        if (mask[i - 1] || mask[i + 1] || mask[i - w] || mask[i + w]) next[i] = 1;
+      }
+    }
+    mask = next;
+  }
+  // Fill tiny internal pinholes
+  const bgVis = new Uint8Array(total);
+  const maxHole = Math.max(30, Math.round(maxSz * 0.0025));
+  let holes = 0;
+  for (let i = 0; i < total; i++) {
+    if (!mask[i]) alpha[i] = 0;
+  }
+  for (let i = 0; i < total; i++) {
+    if (alpha[i] >= 96 || bgVis[i]) continue;
+    let hd = 0,
+      tl = 0,
+      border = false;
+    bgVis[i] = 1;
+    q[tl++] = i;
+    while (hd < tl) {
+      const cur = q[hd++];
+      const x = cur % w,
+        y = (cur - x) / w;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) border = true;
+      if (x > 0 && alpha[cur - 1] < 96 && !bgVis[cur - 1]) {
+        bgVis[cur - 1] = 1;
+        q[tl++] = cur - 1;
+      }
+      if (x + 1 < w && alpha[cur + 1] < 96 && !bgVis[cur + 1]) {
+        bgVis[cur + 1] = 1;
+        q[tl++] = cur + 1;
+      }
+      if (y > 0 && alpha[cur - w] < 96 && !bgVis[cur - w]) {
+        bgVis[cur - w] = 1;
+        q[tl++] = cur - w;
+      }
+      if (y + 1 < h && alpha[cur + w] < 96 && !bgVis[cur + w]) {
+        bgVis[cur + w] = 1;
+        q[tl++] = cur + w;
+      }
+    }
+    if (!border && tl <= maxHole) {
+      for (let k = 0; k < tl; k++) alpha[q[k]] = 255;
+      holes++;
+    }
+  }
+  for (let i = 0; i < total; i++) d[i * 4 + 3] = alpha[i];
+  propCtx.putImageData(imgData, 0, 0);
+  return { removed, holes };
+}
+
+function erodeCanvasEdge() {
+  const w = propCanvas.width,
+    h = propCanvas.height;
+  const imgData = propCtx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const srcA = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) srcA[i] = d[i * 4 + 3];
+  for (let y = 1; y < h - 1; y++) {
+    const row = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const i = row + x;
+      if (srcA[i] === 0) continue;
+      d[i * 4 + 3] = Math.min(
+        srcA[i],
+        srcA[i - 1],
+        srcA[i + 1],
+        srcA[i - w],
+        srcA[i + w],
+      );
+    }
+  }
+  propCtx.putImageData(imgData, 0, 0);
+}
+
 function magicWandErase(cx, cy) {
   const w = propCanvas.width,
     h = propCanvas.height;
@@ -639,48 +1098,83 @@ function magicWandErase(cx, cy) {
   const tr = d[sOff],
     tg = d[sOff + 1],
     tb = d[sOff + 2];
-  const tol = Math.max(18, Math.round((Number($("brushSize").value) || 28) * 2.4));
-  const vis = new Uint8Array(w * h);
-  const q = [sy * w + sx];
-  vis[sy * w + sx] = 1;
-  let head = 0,
-    erased = 0;
-  while (head < q.length) {
-    const idx = q[head++];
-    const p = idx * 4;
-    if (d[p + 3] < 20) continue;
-    const dist =
-      Math.abs(d[p] - tr) + Math.abs(d[p + 1] - tg) + Math.abs(d[p + 2] - tb);
-    if (dist > tol) continue;
-    d[p + 3] = 0;
-    erased++;
-    const x = idx % w,
-      y = (idx - x) / w;
-    if (x > 0 && !vis[idx - 1]) {
-      vis[idx - 1] = 1;
-      q.push(idx - 1);
+  const tol = Math.max(18, Math.round((Number($("brushSize").value) || 28) * 1.9));
+  const globalMode = Boolean($("wandGlobal")?.checked);
+  let erased = 0;
+
+  if (globalMode) {
+    // Perceptual global color removal with soft 1px feather (catches trapped bg pockets & grass spots in 1 click!)
+    for (let i = 0; i < w * h; i++) {
+      const p = i * 4;
+      if (d[p + 3] < 20) continue;
+      const dist = perceptualDist(d[p], d[p + 1], d[p + 2], tr, tg, tb);
+      if (dist <= tol) {
+        d[p + 3] = 0;
+        erased++;
+      } else if (dist <= tol * 1.28) {
+        const keep = (dist - tol) / (tol * 0.28);
+        d[p + 3] = Math.round(d[p + 3] * keep);
+      }
     }
-    if (x + 1 < w && !vis[idx + 1]) {
-      vis[idx + 1] = 1;
-      q.push(idx + 1);
-    }
-    if (y > 0 && !vis[idx - w]) {
-      vis[idx - w] = 1;
-      q.push(idx - w);
-    }
-    if (y + 1 < h && !vis[idx + w]) {
-      vis[idx + w] = 1;
-      q.push(idx + w);
+  } else {
+    const vis = new Uint8Array(w * h);
+    const q = new Int32Array(w * h);
+    let head = 0,
+      tail = 0;
+    const start = sy * w + sx;
+    vis[start] = 1;
+    q[tail++] = start;
+    while (head < tail) {
+      const idx = q[head++];
+      const p = idx * 4;
+      if (d[p + 3] < 20) continue;
+      const dist = perceptualDist(d[p], d[p + 1], d[p + 2], tr, tg, tb);
+      if (dist > tol) {
+        if (dist <= tol * 1.25) {
+          d[p + 3] = Math.round(d[p + 3] * ((dist - tol) / (tol * 0.25)));
+        }
+        continue;
+      }
+      d[p + 3] = 0;
+      erased++;
+      const x = idx % w,
+        y = (idx - x) / w;
+      if (x > 0 && !vis[idx - 1]) {
+        vis[idx - 1] = 1;
+        q[tail++] = idx - 1;
+      }
+      if (x + 1 < w && !vis[idx + 1]) {
+        vis[idx + 1] = 1;
+        q[tail++] = idx + 1;
+      }
+      if (y > 0 && !vis[idx - w]) {
+        vis[idx - w] = 1;
+        q[tail++] = idx - w;
+      }
+      if (y + 1 < h && !vis[idx + w]) {
+        vis[idx + w] = 1;
+        q[tail++] = idx + w;
+      }
     }
   }
   propCtx.putImageData(imgData, 0, 0);
-  if (erased) toast("Renk bölgesi silindi (" + erased + " px)");
+  if (erased) {
+    $("maskNote").textContent="Seçtiğin renk silindi. Geri al veya Geri getir ile düzeltebilirsin.";
+  }
 }
 
 propCanvas.addEventListener("pointerdown", (e) => {
+  if(maskBusy||beforeCompare)return;
   propCanvas.setPointerCapture(e.pointerId);
+  if(propTool==="pan"||dragKey||e.button===1){
+    panStart={x:e.clientX,y:e.clientY,l:wrapMask.scrollLeft,t:wrapMask.scrollTop};return;
+  }
   pushPropUndo();
   const pt = propCanvasCoords(e);
+  if(propTool==="loop"){
+    lasso=new Path2D();
+    lasso.moveTo(...pt);propLast=pt;propDrawing=true;return;
+  }
   if (propTool === "wand") {
     magicWandErase(pt[0], pt[1]);
     return;
@@ -689,33 +1183,120 @@ propCanvas.addEventListener("pointerdown", (e) => {
   propLast = pt;
   paintPropStroke(propLast[0], propLast[1], propLast[0], propLast[1]);
 });
+propCanvas.onpointerleave=()=>$("brushRing").hidden=true;
 propCanvas.addEventListener("pointermove", (e) => {
+  const ring=$("brushRing"), radius=+$("brushSize").value;
+  ring.hidden=!["erase","restore"].includes(propTool)||dragKey;
+  const dr=$("propDialog").getBoundingClientRect();
+  Object.assign(ring.style,{left:(e.clientX-dr.left+$("propDialog").scrollLeft)+"px",top:(e.clientY-dr.top+$("propDialog").scrollTop)+"px",
+    width:radius*2+"px",height:radius*2+"px"});
+  if(panStart){
+    wrapMask.scrollLeft=panStart.l+panStart.x-e.clientX;
+    wrapMask.scrollTop=panStart.t+panStart.y-e.clientY;return;
+  }
   if (!propDrawing || !propLast) return;
   const cur = propCanvasCoords(e);
+  if(lasso){
+    lasso.lineTo(...cur);
+    propCtx.save();propCtx.beginPath();propCtx.moveTo(...propLast);propCtx.lineTo(...cur);
+    propCtx.lineWidth=2*propCanvas.width/propCanvas.getBoundingClientRect().width;
+    propCtx.strokeStyle="#ff3659";propCtx.stroke();propCtx.restore();propLast=cur;return;
+  }
   paintPropStroke(propLast[0], propLast[1], cur[0], cur[1]);
   propLast = cur;
 });
-propCanvas.addEventListener("pointerup", () => {
-  propDrawing = false;
-  propLast = null;
+for(const ev of ["pointerup","lostpointercapture","pointercancel"])propCanvas.addEventListener(ev,()=>{
+  if(lasso){
+    propCtx.putImageData(propUndoStack.at(-1),0,0);
+    if(ev==="pointerup"){
+      lasso.closePath();propCtx.save();propCtx.globalCompositeOperation="destination-out";
+      propCtx.fillStyle="#000";propCtx.fill(lasso);propCtx.restore();
+    }
+    lasso=null;
+  }
+  panStart=null;propDrawing=false;propLast=null;
 });
 
 function setPropTool(t) {
   propTool = t;
+  $("panTool").classList.toggle("on",t==="pan");
+  $("toolLoop").classList.toggle("on",t==="loop");
+  $("brushRing").hidden=true;
+  propCanvas.style.cursor=t==="pan"?"grab":"crosshair";
+  $("maskNote").textContent=({loop:"Silmek istediğin parçanın çevresini çiz. Bırakınca içi silinir.",pan:"Sürükleyerek gez. Yaklaşmak için tekerleği kullan.",erase:"İstemediğin yeri boya. Küçük yerler için tekerlekle yaklaş.",restore:"Eksik yeri boya. İlk görseldeki renkler geri gelir.",wand:"Silinecek renge tıkla. Yalnızca dokunduğun alan temizlenir."})[t];
   $("toolErase").classList.toggle("on", t === "erase");
   $("toolWand").classList.toggle("on", t === "wand");
   $("toolRestore").classList.toggle("on", t === "restore");
   $("brushLbl").textContent = t === "wand" ? "Tolerans" : "Fırça";
+  if ($("wandGlobalWrap")) $("wandGlobalWrap").hidden = t !== "wand";
 }
 $("brushSize").oninput = () =>
   ($("brushOut").textContent = $("brushSize").value);
 $("toolErase").onclick = () => setPropTool("erase");
+$("toolLoop").onclick = () => setPropTool("loop");
+$("propFloor").onclick=()=>{
+  const {width:w,height:h}=propCanvas;
+  const pixels=propCtx.getImageData(0,0,w,h);
+  const removed=clearFooting(pixels.data,w,h);
+  if(removed){pushPropUndo();propCtx.putImageData(pixels,0,0)}
+  $("maskNote").textContent=removed?"Zemin temizlendi. Sonucu kontrol et.":"Belirgin zemin bulunamadı. Çevresini çiz ile kalan parçayı sil.";
+};
 $("toolWand").onclick = () => setPropTool("wand");
 $("toolRestore").onclick = () => setPropTool("restore");
-$("propUndo").onclick = () => {
-  const prev = propUndoStack.pop();
-  if (prev) propCtx.putImageData(prev, 0, 0);
+$("propDespeckle").onclick = () => {
+  pushPropUndo();
+  const r = despeckleCanvas();
+  toast(
+    r.removed || r.holes
+      ? r.removed + " kalıntı nokta silindi, " + r.holes + " küçük delik doldu"
+      : "Temizlenecek noktalı kalıntı bulunmadı",
+  );
 };
+$("propErode").onclick = () => {
+  pushPropUndo();
+  erodeCanvasEdge();
+  toast("Kenar halesi 1 piksel sıkılaştırıldı");
+};
+async function autoMask(forceAi){
+ if(maskBusy)return;
+ const session=maskSession;
+ maskBusy=true;
+ $("maskNote").textContent=forceAi?"Ayrıntılı kesim sürüyor. Bu işlem biraz zaman alabilir.":"Görselden arka plan ayrılıyor…";
+ for(const el of document.querySelectorAll("#propDialog .prop-bar button,#propApply"))el.disabled=true;
+ try{
+   let image=maskSource;
+   if(!image.startsWith("data:"))image=await read(await (await fetch(image)).blob());
+   const result=await api("bgremove",{image,forceAi,fastCpu:!forceAi,erodePx:0,trimFloor:$("kind").value==="character" && $("trimFloor").checked && $("propLock").value==="none"});
+   const im=new Image();im.src=result.image;await im.decode();
+   if(session!==maskSession||!$("propDialog").open)return;
+   pushPropUndo();
+   propCtx.clearRect(0,0,propCanvas.width,propCanvas.height);
+   propCtx.drawImage(im,0,0,propCanvas.width,propCanvas.height);
+   const method=result.method==="local-cutout"?"Hızlı kesim":result.method==="birefnet-refined"?"Ayrıntılı kesim":result.method==="refined-alpha"?"Şeffaf alanlar korundu":"Renge göre kesim";
+   $("maskNote").textContent=method+(result.floorPixels?" · Zemin temizlendi":"")+" · "+fmtMs(result.elapsedMs)+" · Eksik yerleri Geri getir ile boya. Uygula ile kaydet.";
+ }catch(e){$("maskNote").textContent="Otomatik kesim yapılamadı. "+e.message}
+ finally{
+   if(session===maskSession){
+     maskBusy=false;
+     for(const el of document.querySelectorAll("#propDialog .prop-bar button,#propApply"))el.disabled=false;
+     updateUndo();
+   }
+ }
+}
+$("propBgAi").onclick=()=>autoMask(false);
+$("propFine").onclick=()=>autoMask(true);
+for (const b of document.querySelectorAll(".prop-backdrop-bar button")) {
+  b.onclick = () => {
+    for (const o of document.querySelectorAll(".prop-backdrop-bar button")) {
+      o.classList.toggle("on", o === b);
+    }
+    const wrap = $("propCanvasWrap");
+    wrap.classList.remove("bg-checker", "bg-dark", "bg-green");
+    wrap.classList.add("bg-" + b.dataset.bg);
+  };
+}
+$("propUndo").onclick=()=>historyMask(propUndoStack,propRedoStack);
+$("propRedo").onclick=()=>historyMask(propRedoStack,propUndoStack);
 $("propReset").onclick = () => {
   if (!propOrigCanvas) return;
   pushPropUndo();
@@ -817,14 +1398,18 @@ $("propAuto").onclick = () => {
       : "Belirgin uzak çıkıntı bulunmadı; el/sırt eşyasını fırçayla silebilirsin.",
   );
 };
-$("cleanPropsBtn").onclick = async () => {
+$("cleanPropsBtn").onclick=()=>{ if (!requireKindBeforeUpload()) return; openMaskEditor(); };
+async function openMaskEditor(){
+  maskSession++;maskBusy=false;
+  for(const el of document.querySelectorAll("#propDialog .prop-bar button,#propApply"))el.disabled=false;
+  maskSource=custom?.original || $("preview").src;
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.src = $("preview").src;
   await img.decode();
-  const scale = Math.min(1, 768 / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.max(64, Math.round(img.naturalWidth * scale));
-  const h = Math.max(64, Math.round(img.naturalHeight * scale));
+  const scale = Math.min(1, 2048 / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * scale));
+  const h = Math.max(1, Math.round(img.naturalHeight * scale));
   propCanvas.width = w;
   propCanvas.height = h;
   propCtx.clearRect(0, 0, w, h);
@@ -832,22 +1417,28 @@ $("cleanPropsBtn").onclick = async () => {
   propOrigCanvas = document.createElement("canvas");
   propOrigCanvas.width = w;
   propOrigCanvas.height = h;
-  propOrigCanvas.getContext("2d").drawImage(img, 0, 0, w, h);
-  propUndoStack = [];
-  setPropTool("erase");
+  const original=new Image();original.src=maskSource;await original.decode();
+  propOrigCanvas.getContext("2d").drawImage(original, 0, 0, w, h);
+  propUndoStack=[];propRedoStack=[];updateUndo();
   $("propDialog").showModal();
+  $("wandGlobal").checked=false;
+  $("propFine").hidden=!state.birefnet;
+  setPropTool("erase");setZoom(1);
+}
+$("propDialog").onclose=()=>{
+ maskSession++;maskBusy=false;dragKey=false;propUndoStack=[];propRedoStack=[];beforeCompare=null;
 };
-window.addEventListener("keydown", (e) => {
-  if (
-    $("propDialog").open &&
-    (e.ctrlKey || e.metaKey) &&
-    e.key.toLowerCase() === "z"
-  ) {
+window.addEventListener("keydown",e=>{
+  if(!$("propDialog").open)return;
+  if(e.code==="Space"){e.preventDefault();dragKey=true;}
+  if(!(e.ctrlKey||e.metaKey))return;
+  const k=e.key.toLowerCase();
+  if(k==="z"||k==="y"){
     e.preventDefault();
-    const prev = propUndoStack.pop();
-    if (prev) propCtx.putImageData(prev, 0, 0);
+    $(k==="y"||e.shiftKey?"propRedo":"propUndo").click();
   }
 });
+window.addEventListener("keyup",e=>{if(e.code==="Space")dragKey=false});
 $("propClose").onclick = $("propCancel").onclick = () =>
   $("propDialog").close();
 $("propApply").onclick = () => {
@@ -855,7 +1446,7 @@ $("propApply").onclick = () => {
   cleanedImage = true;
   typed = false;
   const curName = $("name").value.trim() || "Karakter";
-  custom = { src: dataUrl, name: curName };
+  custom = { src: dataUrl, original:maskSource, name: curName };
   $("preview").src = dataUrl;
   $("example").textContent = "Eşyası temizlendi";
   $("propDialog").close();
@@ -881,12 +1472,13 @@ controls.minDistance = 0.45;
 controls.maxPolarAngle = Math.PI * 0.83;
 renderer.toneMapping = T.NeutralToneMapping;
 renderer.toneMappingExposure = 1.04;
-const env = new RoomEnvironment(),
-  pm = new T.PMREMGenerator(renderer);
-world.environment = pm.fromScene(env, 0.04).texture;
-world.environmentIntensity = 0.68;
-env.dispose();
-pm.dispose();
+function applyStudioLight() {
+  const env = new RoomEnvironment(), pm = new T.PMREMGenerator(renderer);
+  world.environment = pm.fromScene(env, 0.04).texture;
+  world.environmentIntensity = 0.68;
+  env.dispose();
+  pm.dispose();
+}
 world.add(new T.HemisphereLight(0xffffff, 0xe8eef5, 0.62));
 const hemi = world.children[world.children.length - 1];
 const key = new T.DirectionalLight(0xfff7ee, 1.38);
@@ -1022,6 +1614,53 @@ shade.rotation.x = -Math.PI / 2;
 shade.position.y = 0.003;
 world.add(shade);
 const arena = createArena(world, cam, controls);
+// 1.75m translucent human scale reference silhouette + height ticks beside the model
+const scaleRef = new T.Group();
+scaleRef.visible = false;
+{
+  const refMat = new T.MeshBasicMaterial({
+    color: 0x22e58b,
+    transparent: true,
+    opacity: 0.24,
+    wireframe: false,
+    depthWrite: false,
+  });
+  const lineMat = new T.LineBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.55,
+  });
+  const addPart = (geo, x, y, z) => {
+    const m = new T.Mesh(geo, refMat);
+    m.position.set(x, y, z);
+    scaleRef.add(m);
+  };
+  const rx = -1.15;
+  addPart(new T.SphereGeometry(0.11, 14, 12), rx, 1.62, 0);
+  addPart(new T.CylinderGeometry(0.16, 0.13, 0.56, 14), rx, 1.2, 0);
+  addPart(new T.CylinderGeometry(0.055, 0.048, 0.86, 10), rx - 0.08, 0.43, 0);
+  addPart(new T.CylinderGeometry(0.055, 0.048, 0.86, 10), rx + 0.08, 0.43, 0);
+  addPart(new T.CylinderGeometry(0.045, 0.038, 0.58, 10), rx - 0.23, 1.15, 0);
+  addPart(new T.CylinderGeometry(0.045, 0.038, 0.58, 10), rx + 0.23, 1.15, 0);
+  const rulerPts = [
+    new T.Vector3(rx - 0.36, 0, 0),
+    new T.Vector3(rx - 0.36, 1.75, 0),
+    new T.Vector3(rx - 0.42, 1.75, 0),
+    new T.Vector3(rx - 0.30, 1.75, 0),
+    new T.Vector3(rx - 0.36, 1.75, 0),
+    new T.Vector3(rx - 0.36, 1.0, 0),
+    new T.Vector3(rx - 0.41, 1.0, 0),
+    new T.Vector3(rx - 0.31, 1.0, 0),
+  ];
+  scaleRef.add(new T.Line(new T.BufferGeometry().setFromPoints(rulerPts), lineMat));
+}
+world.add(scaleRef);
+if ($("scaleRefBtn")) {
+  $("scaleRefBtn").onclick = () => {
+    scaleRef.visible = !scaleRef.visible;
+    toggle("scaleRefBtn", scaleRef.visible);
+  };
+}
 let current,
   mixer,
   action,
@@ -1107,7 +1746,7 @@ $("arenaAttach").onclick = async () => {
   const propFile = $("arenaPropSel").value;
   if (!propFile) return toast("Takılacak bir model seç");
   const buf = await (await fetch("/assets/" + propFile)).arrayBuffer();
-  const gltf = await new GLTFLoader().parseAsync(buf, "");
+  const gltf = await (await createGltfLoader()).parseAsync(buf, "");
   const ok = arena.attachPropScene(
     gltf.scene,
     $("arenaSocketSel").value,
@@ -1123,9 +1762,11 @@ function applyTheme(dark) {
   document.documentElement.classList.toggle("dark", dark);
   $("theme").textContent = dark ? "Açık mod" : "Karanlık mod";
   $("theme").setAttribute("aria-pressed", String(dark));
-  grid.material.opacity = dark ? 0.14 : 0.22;
+  grid.material.opacity = dark ? 0.16 : 0.22;
+  world.environmentIntensity = dark ? 0.82 : 0.68;
+  rim.intensity = dark ? 1.05 : 0.78;
 }
-applyTheme(localStorage.getItem("theme") === "dark");
+applyTheme(localStorage.getItem("theme") !== "light");
 $("theme").onclick = async () => {
   const dark = !document.documentElement.classList.contains("dark");
   applyTheme(dark);
@@ -1291,6 +1932,7 @@ $("record360").onclick = async () => {
 function resolveVariants(name) {
   const files = state.files || [];
   const stem = name
+    .replace(/-Game-(Micro|WebKB|Mobile|Web|Hero)(-\d+)?\.glb$/i, "")
     .replace(/-(Original|Base|Skeleton|Props)\.glb$/i, "")
     .replace(/\.glb$/i, "");
   const inferred = {};
@@ -1298,7 +1940,10 @@ function resolveVariants(name) {
     inferred.original = stem + "-Original.glb";
   else if (files.includes(stem + "-Base.glb"))
     inferred.original = stem + "-Base.glb";
-  if (files.includes(stem + ".glb")) inferred.rigged = stem + ".glb";
+  if (files.includes(stem + "-Game-WebKB.glb"))
+    inferred.rigged = stem + "-Game-WebKB.glb";
+  if (files.includes(stem + ".glb"))
+    inferred.rigged = stem + ".glb";
   if (files.includes(stem + "-Skeleton.glb"))
     inferred.skeleton = stem + "-Skeleton.glb";
   if (files.includes(stem + "-Props.glb")) inferred.props = stem + "-Props.glb";
@@ -1344,6 +1989,7 @@ function updateVariantUI(name) {
       Boolean(group.skeleton) +
       Boolean(group.props) >=
     2;
+  $("refitRig").hidden = !group.original || !group.skeleton || name === group.props;
   const showBar = hasSeparate || currentHasBones || currentIsSkeletonOnly;
   $("variants").hidden = !showBar;
   if (showBar) {
@@ -1466,6 +2112,7 @@ function play(i) {
 }
 const labels = {
   "Ev.glb": "Sahil evi · Ekran kartı",
+  "Ev-Hizli.glb": "Sahil evi · Hızlı örnek",
   "OEMK.glb": "OEMK · Logo",
   "Yazi.glb": "OEMK · Harfler",
   "Atlas-Mobile.glb": "Atlas · Telefon",
@@ -1521,7 +2168,9 @@ $("gallery").onclick=()=>{
    if(src){const im=new Image();im.src=src;im.alt="";btn.append(im)}
    else item(btn,"span",name==="Yazi.glb"?"OEMK":"◇","tileBlank");
    item(btn,"span",label);
-   btn.onclick=()=>{$("dialog").close();load(name)};
+   const sz = state.fileSizes?.[name];
+   if (sz) item(btn, "small", fmtBytes(sz), "tileSizeBadge");
+   btn.onclick=()=>{$("dialog").close();openSaved(name)};
   }
   if(!list.children.length)item(list,"p","Eşleşen model yok.");
  }
@@ -1529,12 +2178,28 @@ $("gallery").onclick=()=>{
 };
 
 async function load(name) {
-  const id = ++loadId,
-    url = "/assets/" + name;
+  const id = ++loadId;
+  if (current && selected === name) {
+    $("library").value = name;
+    $("export").disabled=false;
+    return;
+  }
+  const url = "/assets/" + name;
   $("export").disabled = true;
   $("library").value = name;
-  const buf = await (await fetch(url)).arrayBuffer(),
-    res = await new GLTFLoader().parseAsync(buf, "");
+  let buf, res;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw Error("Model açılamadı. Arşivdeki dosyayı kontrol et.");
+    buf = await response.arrayBuffer();
+    if (id !== loadId) return;
+    res = await (await createGltfLoader()).parseAsync(buf, "");
+  } catch(err) {
+    if (id !== loadId) return;
+    $("library").value = selected;
+    $("export").disabled = !current;
+    throw err;
+  }
   if (id !== loadId) return;
   if (current) {
     displaySurface(false);
@@ -1661,7 +2326,10 @@ async function load(name) {
   clips.forEach((clip, i) => {
     let b = document.createElement("button");
     b.textContent = tr[clip.name] || clip.name;
-    b.onclick = () => play(i);
+    b.onclick = () => {
+      if (arena.isEnabled()) setArenaMode(false);
+      play(i);
+    };
     $("clips").append(b);
   });
   if (!clips.length)
@@ -1669,7 +2337,7 @@ async function load(name) {
       ? "İskelet hazır · Hareket eklenmedi"
       : "Sabit model";
   else play(0);
-  $("title").textContent = labels[name] || name.replace(/\.glb$/i,"").replace("-Game-Mobile"," · Mobil").replace("-Game-Web"," · Web").replace("-Game-Hero"," · Yakın plan");
+  $("title").textContent = labels[name] || name.replace(/\.glb$/i,"").replace("-Game-Micro"," · Mikro KB").replace("-Game-WebKB"," · Web KB").replace("-Game-Mobile"," · Mobil").replace("-Game-Web"," · Standart").replace("-Game-Hero"," · Yakın plan");
   $("faces").textContent = Math.round(faces).toLocaleString("tr");
 
   const still = !bones.size && !clips.length;
@@ -1704,7 +2372,28 @@ async function load(name) {
       : res.parser.json.textures?.length || 0
     : clips.length;
 
-  $("size").textContent = (buf.byteLength / 1e6).toFixed(2) + " MB";
+  $("size").textContent = fmtBytes(buf.byteLength);
+  if ($("stageBadge")) {
+    $("stageBadge").textContent =
+      fmtBytes(buf.byteLength) +
+      " · " +
+      (faces >= 1000 ? (faces / 1000).toFixed(1) + "K" : Math.round(faces)) +
+      " üçgen";
+  }
+  if ($("gradeBadge")) {
+    const gb = $("gradeBadge");
+    gb.classList.remove("g-aplus", "g-a", "g-heavy");
+    if (buf.byteLength <= 520_000) {
+      gb.textContent = "A+ Web Hazır";
+      gb.classList.add("g-aplus");
+    } else if (buf.byteLength <= 1_050_000) {
+      gb.textContent = "A · Hafif";
+      gb.classList.add("g-a");
+    } else {
+      gb.textContent = "B · Ağır (KB yap)";
+      gb.classList.add("g-heavy");
+    }
+  }
   $("download").href = url;
   $("download").download = name;
   rememberView(name);
@@ -1722,7 +2411,34 @@ async function load(name) {
   updateVariantUI(name);
   renderGameCopyUI();
 }
-$("library").onchange = () => load($("library").value);
+$("refitRig").onclick = async () => {
+  const raw = resolveVariants(selected).original;
+  if (!raw || isAppBusy()) return;
+  const button = $("refitRig");
+  button.disabled=true;
+  $("warning").hidden=true;
+  try {
+    await api("make", {
+      source:raw, engine:"base", kind:"character", mode:"both", trimFloor:$("trimFloor").checked,
+      name:"Yeni-Iskelet-"+raw.split("-")[0], budget:+$("budget").value,
+      propMode:$("propLock").value, mixamo:Boolean($("mixamo")?.checked),
+      jointAdjust:{shoulder:+$("adjSh").value, hip:+$("adjHip").value, knee:+$("adjKnee").value}
+    });
+    await follow();
+  } finally {button.disabled=false;}
+};
+async function openSaved(name){
+  await load(name);
+  if(selected!==name)return;
+  $("engine").value="base";
+  $("kind").value=(currentHasBones||resolveVariants(name).skeleton)?"character":"object";
+  $("name").value=name.replace(/\.glb$/i,"").slice(0,36);
+  $("mode").value="both";
+  userChoice=true;
+  typed=false;
+  settings();
+}
+$("library").onchange = () => openSaved($("library").value);
 $("renameModel").onclick = async () => {
   if (!selected || state.protected?.includes(selected)) return;
   const next = prompt(
@@ -1756,13 +2472,21 @@ $("deleteModel").onclick = async () => {
   toast("Model silindi");
 };
 const gameProfiles = {
+  micro: {
+    label: "Mikro · KB",
+    hint: "En hafif web dosyası (~200–400 KB) · 6,5 bin üçgen, 768 px keskin WebP + Meshopt",
+  },
+  webkb: {
+    label: "Web · KB",
+    hint: "Web oyunu için KB boyutu (~350–650 KB) · 12 bin üçgen, 1024 px keskin WebP + Meshopt",
+  },
   mobile: {
     label: "Telefon",
-    hint: "Telefon için daha küçük dosya · Hedef: 12 bin üçgen, 1024 px resim",
+    hint: "Evrensel sıkıştırmasız GLB · Hedef: 12 bin üçgen, 1024 px resim",
   },
   web: {
-    label: "Web",
-    hint: "Web için dengeli boyut · Hedef: 28 bin üçgen, 1536 px resim",
+    label: "Standart",
+    hint: "Evrensel sıkıştırmasız GLB · Hedef: 28 bin üçgen, 1536 px resim",
   },
   hero: {
     label: "Yakın plan",
@@ -1773,11 +2497,11 @@ let gameCopyBusy = false;
 let gameCopyState = null;
 function selectedGameProfile() {
   const checked = document.querySelector('input[name="gameProfile"]:checked');
-  return checked ? checked.value : "web";
+  return checked ? checked.value : "webkb";
 }
 function updateGameProfileHint() {
   const p = gameProfiles[selectedGameProfile()] || gameProfiles.web;
-  $("gameProfileHint").textContent = p.hint;
+  $("gameProfileHint").textContent = ["micro","webkb"].includes(selectedGameProfile())?"Küçük GLB indir ve Projeye aktar seçtiğin sınırı uygular. Asıl dosyan korunur.":p.hint;
 }
 function isAppBusy() {
   return Boolean(state?.busy || state?.job?.busy || gameCopyBusy);
@@ -1838,6 +2562,7 @@ function renderGameCopyUI() {
   if (bPct) parts.push("Boyut " + bPct);
   const fPct = pctDiffText(gc.beforeFaces, gc.afterFaces);
   if (fPct) parts.push("Üçgen " + fPct);
+  if(gc.limit && gc.afterBytes>gc.limit*1000)parts.push("Hedef aşıldı. Küçük GLB indir düğmesini kullan.");
   $("gcSummary").textContent = parts.join(" · ");
   const origExists = Boolean(state.files?.includes(gc.origFile));
   const copyExists = Boolean(state.files?.includes(gc.copyFile));
@@ -1867,9 +2592,11 @@ $("gameCopy").onclick = async () => {
   $("gameCopy").textContent = "Hazırlanıyor…";
   renderGameCopyUI();
   try {
-    const r = await api("gamecopy", { file: sourceFile, profile });
+    const targetMaxKB = Number($("targetMaxKB")?.value) || 0;
+    const r = await api("gamecopy", { file: sourceFile, profile, targetMaxKB });
     gameCopyState = {
       origFile: sourceFile,
+      limit: targetMaxKB,
       copyFile: r.file,
       profile,
       beforeBytes: r.beforeBytes,
@@ -1906,6 +2633,41 @@ $("gcShowCopy").onclick = async () => {
   if (!gameCopyState || isAppBusy()) return;
   if (selected !== gameCopyState.copyFile) await load(gameCopyState.copyFile);
 };
+if ($("gradeBadge")) {
+  $("gradeBadge").onclick = () => {
+    if ($("gradeBadge").classList.contains("g-heavy") && !isAppBusy()) {
+      const webkbRadio = document.querySelector('input[name="gameProfile"][value="webkb"]');
+      if (webkbRadio) webkbRadio.checked = true;
+      updateGameProfileHint();
+      $("gameCopy").click();
+    }
+  };
+}
+async function runRepair(rotateYDeg = 0) {
+  if (!selected || isAppBusy()) return;
+  const r = await api("repair", {
+    file: selected,
+    groundCenter: true,
+    rotateYDeg,
+  });
+  sync(await api("state"));
+  await load(r.file);
+  toast(
+    rotateYDeg
+      ? "Model " + rotateYDeg + "° döndürüldü ve zemine oturtuldu"
+      : "Model zemine (Y=0) oturtulup merkezlendi",
+  );
+}
+if ($("repairGround")) $("repairGround").onclick = () => runRepair(0);
+if ($("repairRot90")) $("repairRot90").onclick = () => runRepair(90);
+if ($("repairRot180")) $("repairRot180").onclick = () => runRepair(180);
+if ($("clearCacheBtn")) {
+  $("clearCacheBtn").onclick = async () => {
+    if (isAppBusy()) return toast("İşlem bitmesini bekle");
+    const r = await api("cache-clear");
+    toast("Geçici önbellek temizlendi (" + r.freedMB + " MB boşaltıldı)");
+  };
+}
 function target() {
   const p = state.projects.find((v) => v.root === $("projects").value);
   $("dir").textContent = p
@@ -1969,13 +2731,39 @@ $("add").onclick = async () => {
     toast("Proje eklendi");
   }
 };
-$("export").onclick = async () => {
-  const r = await api("export", {
-    project: $("projects").value,
-    file: selected,
-  });
+function refreshTransfer(){
+ const size=$("targetMaxKB").value+" KB";
+ $("smallGlb").textContent="Küçük GLB indir · ≤ "+size;
+ $("export").textContent=$("smallProject").checked?"Projeye aktar · ≤ "+size:"Seçili modeli aktar";
+}
+$("smallProject").onchange=$("targetMaxKB").onchange=refreshTransfer;
+refreshTransfer();
+async function sendGameAsset(download){
+ if (isAppBusy() || !selected) return;
+ const file=selected;
+ const payload={file,project:$("projects").value,targetMaxKB:+$("targetMaxKB").value,
+   compact:download || $("smallProject").checked};
+ gameCopyBusy=true;
+ const button=$(download?"smallGlb":"export");
+ $("smallGlb").disabled=$("export").disabled=true;
+ button.textContent="Oyun dosyası hazırlanıyor…";
+ renderGameCopyUI();
+ try {
+ if(download){
+   const r=await fetch("/api/small-glb",{method:"POST",headers:{
+    "X-OEMK":document.querySelector("meta[name=token]").content,"Content-Type":"application/json"
+   },body:JSON.stringify(payload)});
+   if(!r.ok)throw Error((await r.json()).error);
+   const blob=await r.blob(), link=document.createElement("a");
+   link.href=URL.createObjectURL(blob);
+   link.download=file.replace(/\.glb$/i,"-Oyun.glb");
+   link.click(); setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+   toast("Oyun dosyası · "+fmtBytes(blob.size));
+   return;
+ }
+ const r=await api("export",payload);
   dialog(
-    "Oyun projesine aktarıldı",
+    "Projeye aktarıldı · "+fmtBytes(r.original)+" → "+fmtBytes(r.bytes),
     "Model klasörü\n" +
       r.path +
       "\n\nYükleme dosyası\n" +
@@ -1986,7 +2774,15 @@ $("export").onclick = async () => {
         : ""),
     r.code,
   );
-};
+ }catch(error){dialog("Aktarım tamamlanamadı",error.message)}
+ finally{
+   gameCopyBusy=false;
+   $("smallGlb").disabled=$("export").disabled=false;
+   refreshTransfer();renderGameCopyUI();
+ }
+}
+$("smallGlb").onclick=()=>sendGameAsset(true);
+$("export").onclick=()=>sendGameAsset(false);
 $("folder").onclick = () => api("open", { file: selected });
 $("blender").onclick = () => api("open", { file: selected, blender: true });
 $("blend").onclick = async () => {
@@ -2065,7 +2861,7 @@ async function follow() {
   let shownPreview = "";
   try {
     for (;;) {
-      const s = await api("state"),
+      const s = await api("state",{progressOnly:true}),
         j = s.job;
       if (j.hybrid) {
         $("hybridLanes").hidden = false;
@@ -2101,6 +2897,18 @@ async function follow() {
           return true;
         }
         if (j.file) {
+          if (j.kbInfo && j.fullFile) {
+            gameCopyState = {
+              origFile: j.fullFile,
+              copyFile: j.file,
+              profile: "webkb",
+              beforeBytes: j.kbInfo.beforeBytes,
+              afterBytes: j.kbInfo.afterBytes,
+              beforeFaces: j.kbInfo.beforeFaces,
+              afterFaces: j.kbInfo.afterFaces,
+              ms: j.kbInfo.ms,
+            };
+          }
           await load(j.file);
           if (j.warning) {
             $("warning").textContent = plainStage(j.warning);
@@ -2133,7 +2941,7 @@ async function follow() {
         sec +
         " sn";
       $("progressFill").style.width = pct + "%";
-      await wait(900);
+      await wait(sec < 4 ? 150 : 650);
     }
   } finally {
     if (state?.job) state.job.busy = false;
@@ -2190,6 +2998,9 @@ async function runSingleJob(
           }
         : null,
     budget: $("budget").value,
+    trimFloor:$("trimFloor").checked,
+    autoWebKb: Boolean($("autoWebKb")?.checked),
+    targetMaxKB:+$("targetMaxKB").value,
     name: overrideName || $("name").value,
     preset: $("quality").value,
     guidance: $("guidance").value,
@@ -2201,6 +3012,7 @@ async function runSingleJob(
 }
 $("make").onclick = async () => {
   if(!flat()&&!$("setupNotice").hidden)return getEngine($("engine").value);
+  if(!requireKindBeforeUpload())return;
   if (isAppBusy()) return;
   const varN =
     !flat() && ["gpu", "hybrid"].includes($("engine").value)
@@ -2240,16 +3052,16 @@ $("quit").onclick = async () => {
   document.body.textContent = "OEMK kapatıldı. Pencereyi kapatabilirsin.";
   window.close();
 };
-settings();
 updateGameProfileHint();
-hardware();
 sync(await api("state"));
+hardware();
 if (state.gpu) $("engine").value = "gpu";
 else if (state.cpu) $("engine").value = "cpu";
 else $("engine").value = "cpu";
-$("quality").value = "normal";
+$("quality").value = "fast";
 settings();
 if (state.files?.length)
-  await load(state.files.includes("Ev.glb") ? "Ev.glb" : state.files[0]);
+  await load(["Ev-Hizli.glb", "Ev.glb"].find(n=>state.files.includes(n)) || state.files[0]);
+requestAnimationFrame(()=>requestAnimationFrame(applyStudioLight));
 if (state.job?.busy) follow();
-const heartbeat = setInterval(() => api("state").catch(() => {}), 45000);
+const heartbeat = setInterval(() => fetch("/health").catch(() => {}), 45000);

@@ -4,14 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="token" content="@@token@@" />
-    <title>OEMK · Model Atölyesi</title>
+    <title>OEMK 1.0 · 3D Model Atölyesi</title>
     <script>
-      if (localStorage.getItem("theme") === "dark")
+      if (localStorage.getItem("theme") !== "light")
         document.documentElement.classList.add("dark");
     </script>
     <link rel="icon" href="/OEMK.png" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/themes.css" />
+    <link rel="stylesheet" href="/studio-pro.css" />
     <script type="importmap">
       {
         "imports": {
@@ -23,13 +24,20 @@
   </head>
   <body>
     <header>
-      <img src="/OEMK.png" width="38" height="38" alt="OEMK" /><strong>OEMK</strong
-      ><span class="bar"></span><span>3D Model Atölyesi</span><span class="push"></span
+      <img src="/OEMK.png" width="30" height="30" alt="OEMK" /><strong>OEMK</strong
+      ><span class="studio-tag" title="Yerel sürüm · 22 Aralık">1.0</span>
+      <nav class="mode-tabs" id="modeTabs" aria-label="Çalışma modu">
+        <button type="button" data-ws="img" class="on">Görsel → 3B</button>
+        <button type="button" data-ws="char">Karakter ve iskelet</button>
+        <button type="button" data-ws="flat">Logo / Yazı</button>
+        <button type="button" data-ws="base">Hazır GLB</button>
+      </nav>
+      <span class="push"></span
       ><small id="status">Motorlar kontrol ediliyor</small
-      ><button id="gallery">Modellerim</button><button id="about" title="Açık kaynak, kurulum ve esinlenilen kaynaklar">
-        Destek ve güvenlik</button
-      ><button id="theme">Karanlık mod</button
-      ><button id="help">Kılavuz</button
+      ><button id="help" title="Karakter ve nesne nasıl yüklenir?">Nasıl yüklenir?</button
+      ><button id="gallery">Modellerim</button
+      ><button id="theme">Açık mod</button
+      ><button id="about" title="Açık kaynak, kurulum ve güvenlik">Güvenlik</button
       ><button id="quit" title="Yerel sunucuyu kapat">Çıkış</button>
     </header>
     <div class="sys"><button id="recommend" title="Önerilen seçeneği kullan">Bilgisayar inceleniyor…</button>
@@ -38,9 +46,24 @@
     </div>
     <main>
       <aside class="left">
-        <h2><b>1</b> Kaynak</h2>
+        <h2><b>1</b> Model Oluştur</h2>
+        <div class="kind-gate needs-pick" id="kindGate">
+          <div class="kind-gate-head">
+            <span class="kind-step-title">Önce ne yükleyeceğini seç</span>
+            <span id="kindChosenBadge" class="kind-chosen-badge">Seçilmedi</span>
+          </div>
+          <div class="kind-pills" id="kindPills" role="group" aria-label="Model kategorisi">
+            <button type="button" data-kind="character">Karakter</button>
+            <button type="button" data-kind="object">Nesne</button>
+            <button type="button" data-kind="building">Ev/Yapı</button>
+            <button type="button" data-kind="gear">Ekipman</button>
+            <button type="button" data-kind="accessory">Aksesuar</button>
+            <button type="button" data-kind="logo">Logo</button>
+            <button type="button" data-kind="text">Yazı</button>
+          </div>
+        </div>
         <div class="row kind-name-row">
-          <label
+          <label class="sr-control"
             >Tür
             <select id="kind">
               <option value="object">Genel nesne</option>
@@ -52,7 +75,7 @@
               <option value="character">Karakter ve canlı</option>
             </select>
           </label>
-          <label>Model adı<input id="name" value="Ev" maxlength="36" /></label>
+          <label class="full-col">Model adı<input id="name" value="Ev" maxlength="36" /></label>
         </div>
         <div id="textControls" hidden>
           <label>Yazı<input id="words" value="OEMK" maxlength="32" /></label>
@@ -70,25 +93,27 @@
           </div>
           <button id="drawText" class="link">Yazıyı kullan</button>
         </div>
-        <label class="drop" id="drop"
+        <label class="drop locked" id="drop"
           ><input
             type="file"
             id="upload"
             accept="image/png,image/jpeg,image/webp,image/svg+xml,.glb,model/gltf-binary"
             multiple
+            disabled
             hidden
-          /><img src="/assets/Ev.png" id="preview" alt="Seçili görsel" /><span
-            ><strong id="label">Görsel veya model seç</strong
-            ><em>Resim (PNG, JPG, WebP, SVG) veya hazır model (.glb)</em
-            ><em id="example">Örnek ev seçili</em></span
+          /><img src="/assets/Ev.png" id="preview" alt="Seçili görsel" hidden /><span
+            ><strong id="label">🔒 Önce yukarıdan görsel türünü seç</strong
+            ><em id="dropSub">Karakter, Nesne, Ev/Yapı, Ekipman, Aksesuar, Logo veya Yazı seçmeden yükleme açılamaz.</em
+            ><em id="example">Tür seçimi bekleniyor</em></span
           ></label
         >
         <div id="rating">Ölçülüyor…</div>
+        <div id="uploadTip" class="upload-tip" hidden></div>
         <div class="quick-tools">
           <button
             id="bgRemoveBtn"
             class="link"
-            title="Arka planı otomatik temizler"
+            title="Arka planı otomatik temizler ve noktalı kalıntıları ayıklar"
             hidden
           >
             Arka planı sil
@@ -96,13 +121,34 @@
           <button
             id="cleanPropsBtn"
             class="link"
-            title="Model üretmeden önce görseldeki eşyayı fırçayla temizle"
+            title="Arka planı, kalıntı noktaları veya el/sırt eşyasını düzenle"
             hidden
           >
-            El veya sırt eşyasını sil
+            Silgi ve düzeltme
+          </button>
+          <button
+            id="openGuideBtn"
+            type="button"
+            class="link guide-pill"
+            title="Karakter ve nesne görselleri nasıl yüklenmeli? Örnek görsellerle gör"
+          >
+            Nasıl yüklenir? · Görsel rehber
           </button>
         </div>
-        <div class="row engine-quality-row">
+        <div id="pillControls" class="pill-controls">
+          <div class="seg-group" id="enginePills" role="group" aria-label="Motor">
+            <button type="button" data-eng="gpu" class="on"><b>Ekran kartı</b><small>Ayrıntılı</small></button>
+            <button type="button" data-eng="cpu"><b>İşlemci</b><small>Kaba taslak</small></button>
+            <button type="button" data-eng="hybrid"><b>Karma</b><small>Önizleme+Net</small></button>
+          </div>
+          <div class="seg-group quad" id="qualityPills" role="group" aria-label="Kalite ve süre">
+            <button type="button" data-q="fast"><b>Hızlı</b><small>~55 sn</small></button>
+            <button type="button" data-q="normal" class="on"><b>Dengeli</b><small>~65 sn</small></button>
+            <button type="button" data-q="high"><b>Yüksek</b><small>~2 dk</small></button>
+            <button type="button" data-q="ultra"><b>Ultra</b><small>~3 dk</small></button>
+          </div>
+        </div>
+        <div class="row engine-quality-row sr-control">
           <label id="engineLabel"
             >Çalışma şekli<select id="engine">
               <option value="gpu" selected>Ekran kartı tabanlı</option>
@@ -179,6 +225,7 @@
             </select></label
           >
         </div>
+        <label id="trimFloorWrap" class="check-row" hidden><input id="trimFloor" type="checkbox" checked /> Ayağa yapışan zemini temizle</label>
         <details id="advancedSettings" class="acc">
           <summary>Gelişmiş ayarlar</summary>
           <div class="acc-body">
@@ -186,20 +233,24 @@
               id="budgetLabel"
               title="Modelin yüzeyini oluşturan küçük üçgen sayısı. Az üçgen daha hafif dosya, çok üçgen daha fazla ayrıntı verir."
               >Yüzey ayrıntısı (üçgen)<select id="budget">
+                <option value="8000">8.000 · Web Mikro</option>
                 <option value="12000">12.000 · Telefon</option>
-                <option value="24000">24.000 · Oyun</option>
+                <option selected value="24000">24.000 · Oyun</option>
                 <option value="48000">48.000 · Ayrıntılı</option>
-                <option selected value="64000">64.000 · Yüksek</option>
+                <option value="64000">64.000 · Yüksek</option>
                 <option value="120000">120.000 · Çok yüksek</option>
                 <option value="0">Orijinali koru</option>
               </select></label
             >
+            <label class="check-row" title="Üretim sonunda netliği koruyarak ~250-650 KB web oyun kopyasını (Meshopt + WebP) otomatik oluşturur"
+              ><input type="checkbox" id="autoWebKb" /> Üretirken ayrıca küçük oyun kopyası kaydet</label
+            >
             <div id="trellisTune" class="tune-box" hidden>
               <label
                 >Görsele bağlılık (Guidance)<select id="guidance">
-                  <option value="normal">Dengeli (standart)</option>
-                  <option selected value="sharp">Keskin ayrıntı (önerilen)</option>
-                  <option value="max">En yüksek bağlılık</option>
+                  <option selected value="normal">Dengeli (doğal · önerilen)</option>
+                  <option value="sharp">Keskin ayrıntı</option>
+                  <option value="max">Yüksek bağlılık</option>
                 </select></label
               >
               <div class="row seed-row">
@@ -262,7 +313,15 @@
             </div>
           </div>
         </details>
-        <p id="hint">Tek bir nesne seç. Arka plan sade olmalı.</p>
+        <p id="hint">Önce yukarıdan yükleyeceğin görsel türünü seç.</p>
+        <div id="queueBox" hidden>
+          <div class="queue-head">
+            <strong id="queueTitle">Kuyruk (0)</strong>
+            <button id="clearQueue" class="link">Temizle</button>
+          </div>
+          <ul id="queueList"></ul>
+        </div>
+        <div id="warning" hidden role="status"></div>
         <div class="sticky-cta">
           <button class="primary" id="make">Model üret</button>
           <div id="progressWrap" hidden>
@@ -287,22 +346,16 @@
             <button id="cancelMake" class="danger-btn">Üretimi iptal et</button>
           </div>
         </div>
-        <div id="queueBox" hidden>
-          <div class="queue-head">
-            <strong id="queueTitle">Kuyruk (0)</strong>
-            <button id="clearQueue" class="link">Temizle</button>
-          </div>
-          <ul id="queueList"></ul>
-        </div>
-        <div id="warning" hidden role="status"></div>
       </aside>
       <section>
         <div class="viewport" id="view"><div id="look"><button id="surface" class="on">Renkli</button><button id="clay">Yalın</button><button id="expandView" title="Önizlemeyi büyüt">⛶</button></div>
           <div class="viewtop">
             <div>
-              <small>MODEL ÖNİZLEME</small>
+              <small>3B STÜDYO SAHNESİ</small>
               <h1 id="title">OEMK</h1>
             </div>
+            <span id="stageBadge" class="stage-badge">—</span>
+            <button id="gradeBadge" type="button" class="grade-badge" title="Web oyun hazırlık puanı — ağır modellerde tıklayınca hemen Web KB yapar">—</button>
             <button id="reset" title="Kamerayı sıfırla">Ortala</button>
           </div>
           <div id="arenaHud" hidden>
@@ -344,6 +397,11 @@
               title="Modelin yüzeyini oluşturan küçük üçgen çizgilerini göster"
             >
               Tel kafes</button
+            ><button
+              id="scaleRefBtn"
+              title="Yanına 1.75 m insan boyu ölçek referansı koy"
+            >
+              1.75m</button
             ><button id="spin">Döndür</button
             ><button
               id="record360"
@@ -351,24 +409,26 @@
             >
               360° video</button
             ><button id="snap" title="Mevcut görünümü resim (PNG) olarak kaydet">
-              Resim kaydet
+              PNG
             </button>
           </div>
         </div>
         <div class="player">
-          <h2><b>2</b> <span id="inspectTitle">Modeli incele</span></h2>
+          <div class="player-head">
+            <h2><b>2</b> <span id="inspectTitle">Modeli incele</span></h2>
+            <div id="views">
+              <button data-side="front">Ön</button
+              ><button data-side="side">Sağ</button
+              ><button data-side="back">Arka</button
+              ><button data-side="top">Üst</button
+              ><button data-side="angle">3/4</button>
+            </div>
+          </div>
           <div id="variants" class="variants" hidden>
             <button data-variant="original">Ham model</button
             ><button data-variant="rigged">Hareketli</button
             ><button data-variant="skeleton">İskelet</button
             ><button data-variant="props" hidden>Eşyalar</button>
-          </div>
-          <div id="views">
-            <button data-side="front">Ön</button
-            ><button data-side="side">Sağ</button
-            ><button data-side="back">Arka</button
-            ><button data-side="top">Üst</button
-            ><button data-side="angle">Perspektif</button>
           </div>
           <div class="strip">
             <button id="play" title="Duraklat">Ⅱ</button>
@@ -397,6 +457,7 @@
         <h2><b>3</b> Oyuna aktar</h2>
         <select id="library" aria-label="Model arşivi"></select>
         <div id="variantTag" hidden></div>
+        <button id="refitRig" type="button" hidden title="Ham modelden yeni kopya oluşturur. Ayak çevresindeki zemin fazlalığını temizlemeyi dener. Eski modelin korunur.">İskeleti yenile · Yeni kopya</button>
         <div class="info">
           <div
             title="Modelin yüzeyini oluşturan küçük üçgen sayısı. Az üçgen daha hafif dosya, çok üçgen daha fazla ayrıntı verir."
@@ -422,38 +483,61 @@
         <div class="game-copy-card" id="gameCopyBox">
           <div class="gc-head">
             <strong>Oyun kopyası</strong>
-            <span class="gc-badge">Daha küçük dosya</span>
+            <span class="gc-badge">KB · Web hazır</span>
           </div>
           <div
-            class="profile-picker"
+            class="profile-picker kb-grid"
             id="gameProfile"
             role="radiogroup"
             aria-label="Oyun kopyası profili"
           >
             <label
+              class="profile-opt kb-featured"
+              title="Web oyunları için en hafif dosya (~200-400 KB). Meshopt + 768 px keskin WebP doku."
+            >
+              <input type="radio" name="gameProfile" value="micro" />
+              <span><b>Mikro · KB</b><small>6.5k · WebP</small></span>
+            </label>
+            <label
+              class="profile-opt kb-featured"
+              title="Web oyunları için en iyi netlik/boyut dengesi (~350-650 KB). Meshopt + 1024 px keskin WebP doku."
+            >
+              <input type="radio" name="gameProfile" value="webkb" checked />
+              <span><b>Web · KB</b><small>12k · 1024</small></span>
+            </label>
+            <label
               class="profile-opt"
-              title="Telefon için en küçük dosya. Hedef: 12.000 üçgen, 1024 piksel resim."
+              title="Evrensel sıkıştırmasız GLB (her 3B program açar). Hedef: 12.000 üçgen, 1024 px."
             >
               <input type="radio" name="gameProfile" value="mobile" />
-              <span><b>Telefon</b><small>12k · 1024</small></span>
+              <span><b>Telefon</b><small>12k · Evrensel</small></span>
             </label>
             <label
               class="profile-opt"
-              title="Web için boyut ve görünüm dengesi. Hedef: 28.000 üçgen, 1536 piksel resim."
+              title="Evrensel sıkıştırmasız GLB. Hedef: 28.000 üçgen, 1536 px."
             >
-              <input type="radio" name="gameProfile" value="web" checked />
-              <span><b>Web</b><small>28k · 1536</small></span>
+              <input type="radio" name="gameProfile" value="web" />
+              <span><b>Standart</b><small>28k · Evrensel</small></span>
             </label>
             <label
               class="profile-opt"
-              title="Yakından görünen ana modeller için daha çok ayrıntı. Hedef: 55.000 üçgen, 2048 piksel resim."
+              title="Yakından görünen ana modeller. Hedef: 55.000 üçgen, 2048 px."
             >
               <input type="radio" name="gameProfile" value="hero" />
               <span><b>Yakın plan</b><small>55k · 2048</small></span>
             </label>
           </div>
+          <div class="kb-target-row">
+            <label for="targetMaxKB">Oyun dosyası sınırı</label>
+            <select id="targetMaxKB" title="Dosya boyutunu bu KB sınırının altına indirmeyi zorlar">
+              <option value="200">200 KB · En küçük</option>
+              <option value="300" selected>300 KB · Oyun için</option>
+              <option value="500">≤ 500 KB (web ideal)</option>
+              <option value="850">≤ 850 KB (yüksek net)</option>
+            </select>
+          </div>
           <p id="gameProfileHint" class="gc-hint">
-            Web için dengeli boyut · Hedef: 28 bin üçgen, 1536 px resim
+            Web oyunu için KB boyutu (~350–650 KB) · 12 bin üçgen, 1024 px keskin WebP + Meshopt
           </p>
           <button id="gameCopy" type="button" class="gc-btn">
             Kopya hazırla
@@ -486,7 +570,7 @@
             class="btn-download"
             download
             title="Model dosyasını (.glb) bilgisayarına indir"
-            >Modeli indir (.glb)</a
+            >Seçili modeli olduğu gibi indir</a
           >
           <div class="project-field">
             <div class="field-head">
@@ -496,14 +580,27 @@
             <select id="projects"></select>
             <p id="dir"></p>
           </div>
+          <button id="smallGlb" class="btn-download" type="button">Küçük GLB indir</button>
+          <label class="check-row"><input id="smallProject" type="checkbox" checked /> Projeye küçük kopyayı gönder</label>
           <button id="export" class="primary">Projeye aktar</button>
           <p class="subtle-note">
             Model ve yükleme kodu eklenir. Oyun kodun değişmez.
           </p>
         </div>
         <details id="moreFormats" class="acc">
-          <summary>Diğer dosya türleri (Blender, OBJ, STL)</summary>
+          <summary>Model onar & diğer biçimler (Blender, OBJ, STL)</summary>
           <div class="acc-body">
+            <div class="row repair-row">
+              <button id="repairGround" type="button" title="Modeli tam zemine (Y=0) oturtur ve merkeze alır">
+                Zemine oturt
+              </button>
+              <button id="repairRot90" type="button" title="Yan bakan modeli 90° döndürür">
+                +90° döndür
+              </button>
+              <button id="repairRot180" type="button" title="Ters bakan modeli 180° öne çevirir">
+                180° çevir
+              </button>
+            </div>
             <div class="row">
               <button id="blender">Blender’da aç</button>
               <button id="blend">Blender dosyası (.blend)</button>
@@ -575,6 +672,9 @@
               </button>
             </div>
             <button class="link" id="folder">Dosyayı klasörde göster</button>
+            <button class="link" id="clearCacheBtn" title="Yalnızca geçici üretim önbelleğini temizler; kayıtlı modellerin silinmez">
+              Geçici önbelleği temizle
+            </button>
           </div>
         </details>
       </aside>
@@ -589,32 +689,168 @@
     </dialog>
     <dialog id="propDialog" class="wide">
       <button id="propClose">✕</button>
-      <h2>Görselden el veya sırt eşyasını sil</h2>
-      <p>
-        Karakterin elindeki silah, asa veya sırtındaki çanta gibi parçaları
-        model üretmeden önce silgiyle temizleyebilir ya da otomatik temizlemeyi
-        deneyebilirsin.
-      </p>
+      <h2>Arka planı düzelt</h2>
+      <p id="maskNote" role="status">Bir renge tıklayarak sil veya fırçayla düzelt. Tekerlekle yaklaş. Boşluk tuşuyla sürükle.</p>
       <div class="prop-bar">
-        <button id="toolErase" class="on">Silgi (Çıkar)</button>
-        <button id="toolWand">Sihirli değnek</button>
-        <button id="toolRestore">Geri getir</button>
+        <button id="propBgAi" type="button" class="primary-sm">
+          Otomatik kes
+        </button>
+        <button id="propFine" type="button" title="Daha uzun sürebilir">Ayrıntılı kes</button>
+        <button id="toolErase" type="button" class="on">Silgi</button>
+        <button id="toolLoop" type="button">Çevresini çiz</button>
+        <button id="toolWand" type="button">Renge tıkla</button>
+        <button id="toolRestore" type="button">Geri getir</button>
+        <label class="prop-check" id="wandGlobalWrap" hidden
+          ><input type="checkbox" id="wandGlobal" /> Tüm benzer renkler</label
+        >
         <label class="prop-size"
-          ><span id="brushLbl">Fırça</span> <output id="brushOut">28</output>
-          <input type="range" id="brushSize" min="6" max="90" value="28"
+          ><span id="brushLbl">Fırça</span> <output id="brushOut">16</output>
+          <input type="range" id="brushSize" min="1" max="125" value="16"
         /></label>
-        <button id="propAuto">Otomatik çıkıntı temizle</button>
-        <button id="propUndo">Geri al</button>
-        <button id="propReset">Sıfırla</button>
+        <button id="propDespeckle" type="button" title="Kenardaki küçük noktalı kalıntıları ve delikleri temizler">
+          Nokta temizle
+        </button>
+        <button id="propErode" type="button" title="Kenar halesini 1 piksel sıkılaştırır">
+          Kenar -1px
+        </button>
+        <button id="propFloor" type="button">Ayağın altını temizle</button>
+        <button id="propAuto" type="button" hidden>Yan çıkıntı sil</button>
+        <button id="propUndo" type="button">Geri al</button>
+        <button id="propRedo" type="button">Yinele</button>
+        <button id="propReset" type="button">İlk görsele dön</button>
       </div>
-      <div class="prop-canvas-wrap">
+      <div class="prop-backdrop-bar">
+        <span>Zemin</span>
+        <button type="button" data-bg="checker" class="on">Dama</button>
+        <button type="button" data-bg="dark">Koyu</button>
+        <button type="button" data-bg="green">Yeşil</button>
+      </div>
+      <div class="maskZoom">
+        <button id="zoomOut" aria-label="Uzaklaş">−</button>
+        <button id="zoomFit">Sığdır</button>
+        <button id="zoomIn" aria-label="Yaklaş">+</button>
+        <button id="panTool">Taşı</button>
+        <button id="maskCompare">Orijinali gör · Basılı tut</button>
+      </div>
+      <div class="prop-canvas-wrap bg-checker" id="propCanvasWrap">
         <canvas id="propCanvas" width="512" height="512"></canvas>
+        <span id="brushRing" hidden></span>
       </div>
       <div class="row prop-actions">
         <button id="propCancel">Vazgeç</button>
         <button id="propApply" class="primary">
           Temizlenmiş görseli uygula
         </button>
+      </div>
+    </dialog>
+    <dialog id="guideDialog" class="wide">
+      <button id="guideClose">✕</button>
+      <h2>Görsel yükleme rehberi · En iyi 3B sonucu nasıl alırsın?</h2>
+      <p class="guide-lead">
+        3B model kalitesinin yarısı yüklediğin görsele bağlıdır. Aşağıdaki doğru
+        ve hatalı örnekleri inceleyip modelini ona göre hazırla.
+      </p>
+      <div class="guide-tabs" role="tablist">
+        <button type="button" class="on" data-guide="char">
+          Karakter modeli
+        </button>
+        <button type="button" data-guide="obj">
+          Nesne, ev ve ekipman
+        </button>
+        <button type="button" data-guide="kb">
+          Web oyunu (KB boyut)
+        </button>
+      </div>
+      <div id="guidePane-char" class="guide-pane">
+        <div class="guide-grid">
+          <div class="guide-card good">
+            <div class="guide-badge good">✓ BÖYLE YÜKLE · EN İYİ SONUÇ</div>
+            <img src="/guide-char-good.png" alt="Doğru karakter yükleme örneği" />
+            <ul>
+              <li><strong>Tam boy ve tam önden</strong> bakan dik duruş kullan.</li>
+              <li><strong>Kollar gövdeden ~35° açık (A-pose)</strong> olsun; omuz ve koltuk altı bozulmaz.</li>
+              <li><strong>Ayaklar düz ve hafif ayrık</strong> dursun; çim, taş veya yuvarlak zemin kaidesi olmasın.</li>
+              <li><strong>Düz, tek renk arka plan</strong> kullan (değilse önce <em>Arka planı sil</em> düğmesine bas).</li>
+              <li>Elde dev silah/kalkan varsa önce <em>Kesim ve eşya düzenle</em> ile sil, sonra ayrı model olarak tak.</li>
+            </ul>
+          </div>
+          <div class="guide-card bad">
+            <div class="guide-badge bad">✕ BÖYLE YÜKLEME · BOZUK ÇIKAR</div>
+            <img src="/guide-char-bad.png" alt="Hatalı karakter yükleme örneği" />
+            <ul>
+              <li>Yan/çapraz dönük veya çömelmiş pozda <strong>omuzlar ve bacaklar kayar</strong>.</li>
+              <li>Göğsün önünden geçen silah/kılıç <strong>gövdeye yapışık</strong> çıkar.</li>
+              <li>Karmaşık orman/oda arka planı ve koyu gölgeler <strong>noktalı kalıntı</strong> bırakır.</li>
+              <li>Ayakları veya başı kesik kadrajda <strong>otomatik iskelet ve koşu</strong> sağlıklı çalışmaz.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="guide-footer">
+          <button type="button" id="guideTryChar" class="primary-sm">
+            Örnek doğru karakteri dene
+          </button>
+          <span>İpucu: Düşük üçgenli (Web · KB) karakterlerde bile A-pose görseller çok temiz iskelet ve omuz üretir.</span>
+        </div>
+      </div>
+      <div id="guidePane-obj" class="guide-pane" hidden>
+        <div class="guide-grid">
+          <div class="guide-card good">
+            <div class="guide-badge good">✓ BÖYLE YÜKLE · EN İYİ SONUÇ</div>
+            <img src="/guide-obj-good.png" alt="Doğru nesne yükleme örneği" />
+            <ul>
+              <li><strong>Tek bir nesne</strong> seç ve görselin ortasında nefes payı bırak.</li>
+              <li><strong>Hafif 3/4 açı</strong> kullan (ön + yan + üst yüz aynı anda görünsün).</li>
+              <li><strong>Yumuşak, eşit ışık</strong> altında çekilmiş net görsel kullan; sert flaş parlaması olmasın.</li>
+              <li><strong>Düz ve kontrastlı arka plan</strong> seç; küçük ekipman/aksesuarlarda kenarlar net ayrılır.</li>
+            </ul>
+          </div>
+          <div class="guide-card bad">
+            <div class="guide-badge bad">✕ BÖYLE YÜKLEME · BOZUK ÇIKAR</div>
+            <img src="/guide-obj-bad.png" alt="Hatalı nesne yükleme örneği" />
+            <ul>
+              <li>Aynı karede birden fazla nesne, kablo veya kalabalık masa <strong>hepsini birbirine yapıştırır</strong>.</li>
+              <li>Kenardan kesilmiş nesnenin görünmeyen tarafı <strong>boş veya yamuk</strong> üretilir.</li>
+              <li>Sert siyah gölgeler ve beyaz parlama lekeleri <strong>yüzeyde delik veya çökme</strong> oluşturur.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="guide-footer">
+          <button type="button" id="guideTryObj" class="primary-sm">
+            Örnek evi incele
+          </button>
+          <span>İpucu: Logo ve yazı için <strong>Logo ve amblem</strong> veya <strong>Harf ve yazı</strong> türünü seç; saniyeler içinde jilet gibi keskin çıkar.</span>
+        </div>
+      </div>
+      <div id="guidePane-kb" class="guide-pane" hidden>
+        <div class="guide-kb-cards">
+          <div class="kb-step">
+            <b>1</b>
+            <strong>Üretimde otomatik KB kopya</strong>
+            <p>
+              <em>Gelişmiş ayarlar</em> altındaki <strong>Web oyunu için KB sürümü de üret</strong> seçeneği
+              varsayılan olarak açıktır. 10–60 MB ham modelleri bile otomatik olarak
+              <strong>~250–650 KB</strong> seviyesine indirir.
+            </p>
+          </div>
+          <div class="kb-step">
+            <b>2</b>
+            <strong>Netlik neden bozulmuyor?</strong>
+            <p>
+              <strong>Web · KB</strong> profili 1024 px kenar-keskinleştirilmiş <strong>WebP</strong> doku,
+              UV korumalı üçgen sadeleştirme ve <strong>Meshopt</strong> geometri sıkıştırması kullanır.
+              Örnek: 60 MB karakter → <strong>623 KB (-%99)</strong>, 6,4 MB ev → <strong>350 KB (-%95)</strong>.
+            </p>
+          </div>
+          <div class="kb-step">
+            <b>3</b>
+            <strong>Web oyununa (Three.js) aktarma</strong>
+            <p>
+              Sağdaki <strong>Projeye aktar</strong> düğmesi, KB modeller için gerekli
+              <code>MeshoptDecoder</code> satırını yükleme koduna otomatik ekler. Sıkıştırmasız
+              evrensel GLB istersen <em>Telefon / Standart / Yakın plan</em> profillerini seçebilirsin.
+            </p>
+          </div>
+        </div>
       </div>
     </dialog>
     <div id="toast" hidden></div>

@@ -21,8 +21,8 @@ export async function outline(
 ) {
   const input = sharp(file, { limitInputPixels: 32000000 });
   const meta = await input.metadata();
-  if (!["png", "jpeg"].includes(meta.format))
-    throw Error("Bir PNG veya JPG seç.");
+  if (!["png", "jpeg", "webp"].includes(meta.format))
+    throw Error("Bir PNG, JPG veya WebP seç.");
   const {
     data,
     info: { width: w, height: h },

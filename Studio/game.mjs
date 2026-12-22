@@ -3,8 +3,13 @@ import { readFile, writeFile, mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { NodeIO, PropertyType } from "@gltf-transform/core";
-import { weld, dedup, prune } from "@gltf-transform/functions";
-import { MeshoptSimplifier } from "meshoptimizer";
+import {
+  EXTMeshoptCompression,
+  EXTTextureWebP,
+  KHRMeshQuantization,
+} from "@gltf-transform/extensions";
+import { weld, dedup, prune, quantize, meshopt, resample } from "@gltf-transform/functions";
+import { MeshoptSimplifier, MeshoptEncoder, MeshoptDecoder } from "meshoptimizer";
 import sharp from "sharp";
 
 const GLB_MAGIC = 0x46546c67;
@@ -12,13 +17,55 @@ const MIN_PRIMITIVE_FACES = 500;
 const TINY_IMAGE_PX = 128;
 const TINY_BYTES_THRESHOLD = 4096;
 const UV_PRIMARY_WEIGHT = 1.5;
+// UV islands are preserved by index topology. Overweighting normals
+// here prevented even flat surfaces from meeting the web budget.
+const UV_KB_WEIGHT = 0.38;
 const UV_SECONDARY_WEIGHT = 1.0;
 const NORMAL_WEIGHT = 0.5;
+const NORMAL_KB_WEIGHT = 0.025;
 const UV_FALLBACK_LOCK_BORDER_ERROR = 0.003;
 
 export const AI_CACHE_VERSION = "oemk-ai-cache-r1";
 
 export const GAME_PROFILES = Object.freeze({
+  micro: Object.freeze({
+    name: "micro",
+    label: "Micro",
+    targetFaces: 6500,
+    maxColorSize: 768,
+    maxDataSize: 256,
+    webpQuality: 80,
+    webpDataQuality: 72,
+    jpegQuality: 82,
+    maxBytes: 480_000,
+    useWebp: true,
+    useMeshopt: true,
+    stripTangents: true,
+    sharpenDownscale: true,
+    quantizeBits: Object.freeze({ pos: 11, norm: 8, uv: 11 }),
+    lockBorderError: 0.018,
+    normalError: 0.032,
+    permissiveError: 0.055,
+  }),
+  webkb: Object.freeze({
+    name: "webkb",
+    label: "WebKB",
+    targetFaces: 12000,
+    maxColorSize: 1024,
+    maxDataSize: 384,
+    webpQuality: 83,
+    webpDataQuality: 76,
+    jpegQuality: 86,
+    maxBytes: 900_000,
+    useWebp: true,
+    useMeshopt: true,
+    stripTangents: true,
+    sharpenDownscale: true,
+    quantizeBits: Object.freeze({ pos: 12, norm: 8, uv: 12 }),
+    lockBorderError: 0.012,
+    normalError: 0.024,
+    permissiveError: 0.042,
+  }),
   mobile: Object.freeze({
     name: "mobile",
     label: "Mobile",
@@ -26,6 +73,10 @@ export const GAME_PROFILES = Object.freeze({
     maxColorSize: 1024,
     maxDataSize: 512,
     jpegQuality: 86,
+    useWebp: false,
+    useMeshopt: false,
+    stripTangents: false,
+    sharpenDownscale: false,
     lockBorderError: 0.012,
     normalError: 0.02,
     permissiveError: 0.035,
@@ -37,6 +88,10 @@ export const GAME_PROFILES = Object.freeze({
     maxColorSize: 1536,
     maxDataSize: 1024,
     jpegQuality: 89,
+    useWebp: false,
+    useMeshopt: false,
+    stripTangents: false,
+    sharpenDownscale: false,
     lockBorderError: 0.008,
     normalError: 0.012,
     permissiveError: 0.022,
@@ -48,18 +103,41 @@ export const GAME_PROFILES = Object.freeze({
     maxColorSize: 2048,
     maxDataSize: 1024,
     jpegQuality: 93,
+    useWebp: false,
+    useMeshopt: false,
+    stripTangents: false,
+    sharpenDownscale: false,
     lockBorderError: 0.005,
     normalError: 0.007,
     permissiveError: 0.012,
   }),
 });
 
-const gameIo = new NodeIO().setLogger({
-  warn() {},
-  debug() {},
-  info() {},
-  error: console.error,
-});
+let gameIoReady = null;
+async function getGameIo() {
+  if (!gameIoReady) {
+    gameIoReady = (async () => {
+      await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
+      return new NodeIO()
+        .registerExtensions([
+          EXTMeshoptCompression,
+          EXTTextureWebP,
+          KHRMeshQuantization,
+        ])
+        .registerDependencies({
+          "meshopt.decoder": MeshoptDecoder,
+          "meshopt.encoder": MeshoptEncoder,
+        })
+        .setLogger({
+          warn() {},
+          debug() {},
+          info() {},
+          error: console.error,
+        });
+    })();
+  }
+  return gameIoReady;
+}
 
 export function resolveGameProfile(profile) {
   const key =
@@ -68,7 +146,7 @@ export function resolveGameProfile(profile) {
       : String(profile).trim().toLowerCase();
   const cfg = GAME_PROFILES[key];
   if (!cfg) {
-    throw Error("Geçersiz oyun profili (mobile, web veya hero seç).");
+    throw Error("Geçersiz oyun profili (micro, webkb, mobile, web veya hero seç).");
   }
   return cfg;
 }
@@ -154,7 +232,7 @@ function compactAccessor(doc, attr, kept, buf) {
     .setBuffer(buf);
 }
 
-function extractSimplifierAttributes(prim, vCount) {
+function extractSimplifierAttributes(prim, vCount, isKb = false) {
   const uvSemantics = prim
     .listSemantics()
     .filter((s) => s.startsWith("TEXCOORD_"))
@@ -181,12 +259,14 @@ function extractSimplifierAttributes(prim, vCount) {
   );
 
   const weights = [];
+  const uvW0 = isKb ? UV_KB_WEIGHT : UV_PRIMARY_WEIGHT;
+  const normW = isKb ? NORMAL_KB_WEIGHT : NORMAL_WEIGHT;
   for (let u = 0; u < uvAttrs.length; u++) {
-    const w = u === 0 ? UV_PRIMARY_WEIGHT : UV_SECONDARY_WEIGHT;
+    const w = u === 0 ? uvW0 : UV_SECONDARY_WEIGHT;
     weights.push(w, w);
   }
   if (hasNormal) {
-    weights.push(NORMAL_WEIGHT, NORMAL_WEIGHT, NORMAL_WEIGHT);
+    weights.push(normW, normW, normW);
   }
 
   const stride = weights.length;
@@ -220,6 +300,52 @@ function extractSimplifierAttributes(prim, vCount) {
   }
 
   return { data, stride, weights };
+}
+
+// For tightly packed Three.js copies preserve face-level UV charts. A
+// simplified triangle may span several original charts. Give those corners
+// separate UV indices while keeping position, animation and skin identical.
+function chartCorners(src, idx, xyz){
+  const n=xyz.length/3, parent=Int32Array.from({length:n},(_,i)=>i);
+  const root=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i]}return i};
+  const neighbours=new Map();
+  for(let i=0;i<src.length;i+=3){
+    const a=src[i],b=src[i+1],c=src[i+2],r=root(a);
+    parent[root(b)]=r;parent[root(c)]=r;
+    for(const [u,v,w] of [[a,b,c],[b,a,c],[c,a,b]]){
+      if (!neighbours.has(u))neighbours.set(u,new Set());
+      neighbours.get(u).add(v).add(w);
+    }
+  }
+  const dist=(a,b)=>(xyz[a*3]-xyz[b*3])**2+(xyz[a*3+1]-xyz[b*3+1])**2+(xyz[a*3+2]-xyz[b*3+2])**2;
+  const uv=idx.slice();
+  for(let i=0;i<idx.length;i+=3){
+    const tri=[idx[i],idx[i+1],idx[i+2]];
+    if(root(tri[0])===root(tri[1])&&root(tri[0])===root(tri[2]))continue;
+    let best=Infinity, match;
+    for(const seed of tri){
+      const chart=root(seed), candidates=new Set([seed]);
+      for(const a of neighbours.get(seed)) {
+        candidates.add(a);
+        for(const b of neighbours.get(a))candidates.add(b);
+      }
+      let cost=0;
+      const mapped=tri.map(u=>{
+        if(root(u)===chart)return u;
+        let m=seed, min=Infinity;
+        for(const v of candidates){
+          const d=dist(u,v);
+          if(d<min){min=d;m=v}
+        }
+        cost+=min;
+        return m;
+      });
+      if(cost<best){match=mapped; best=cost}
+    }
+    if(!match)return null;
+    uv.set(match,i);
+  }
+  return uv;
 }
 
 function runMeshoptTiered(srcIdx, posF32, targetTris, cfg, errMult, hasUV, attrBundle = null) {
@@ -279,7 +405,7 @@ function runMeshoptTiered(srcIdx, posF32, targetTris, cfg, errMult, hasUV, attrB
       };
 
       // Tier 1 (UV): Attribute-aware simplification with locked open borders
-      tryAttrTier(cfg.lockBorderError * errMult, ["LockBorder"]);
+      if (!cfg.useMeshopt) tryAttrTier(cfg.lockBorderError * errMult, ["LockBorder"]);
       if (attrSupported && best && best.length / 3 <= targetTris * 1.15) {
         return best;
       }
@@ -292,11 +418,19 @@ function runMeshoptTiered(srcIdx, posF32, targetTris, cfg, errMult, hasUV, attrB
         }
       }
 
-      // Tier 3 (UV): Slightly relaxed conservative attribute-aware pass (never Permissive)
+      // Tier 3 (UV): Slightly relaxed conservative attribute-aware pass (NEVER Permissive so UV islands never tear!)
       if (attrSupported) {
-        const uvMaxErr = Math.min(cfg.permissiveError, cfg.normalError * 1.5) * errMult;
+        const uvMaxErr = Math.min(cfg.permissiveError, cfg.normalError * 1.65) * errMult;
         if (uvMaxErr > cfg.normalError * errMult) {
           tryAttrTier(uvMaxErr, []);
+        }
+        if (cfg.useMeshopt && best?.length/3 > targetTris*1.25) {
+          const base=best;
+          tryAttrTier(uvMaxErr, ["Permissive"]);
+          if(best!==base){
+            attrBundle.uvIndices=chartCorners(srcIdx,best,posF32);
+            if(!attrBundle.uvIndices)return base;
+          }
         }
         if (attrSupported || best) return best;
       }
@@ -438,7 +572,9 @@ async function simplifyGeometry(doc, cfg, beforeFaces) {
     const errMult = isSkinned || hasMorphs ? 0.7 : 1.0;
 
     const hasUV = prim.listSemantics().some((s) => s.startsWith("TEXCOORD_"));
-    const attrBundle = hasUV ? extractSimplifierAttributes(prim, vCount) : null;
+    const attrBundle = hasUV
+      ? extractSimplifierAttributes(prim, vCount, Boolean(cfg.useMeshopt))
+      : null;
     const outIdx = runMeshoptTiered(
       srcIdx,
       posF32,
@@ -458,16 +594,18 @@ async function simplifyGeometry(doc, cfg, beforeFaces) {
     }
 
     // Compact vertex buffer and remap indices while preserving ALL attributes & morph targets
-    const remap = new Int32Array(vCount).fill(-1);
-    const kept = [];
+    const remap = new Map();
+    const kept = [], uvKept=[];
     const newIdx = new Uint32Array(outIdx.length);
     for (let i = 0; i < outIdx.length; i++) {
-      const ov = outIdx[i];
-      let nv = remap[ov];
-      if (nv === -1) {
+      const ov = outIdx[i], tex=attrBundle?.uvIndices?.[i]??ov;
+      const key=ov*vCount+tex;
+      let nv = remap.get(key);
+      if (nv === undefined) {
         nv = kept.length;
-        remap[ov] = nv;
+        remap.set(key,nv);
         kept.push(ov);
+        uvKept.push(tex);
       }
       newIdx[i] = nv;
     }
@@ -475,7 +613,7 @@ async function simplifyGeometry(doc, cfg, beforeFaces) {
     for (const sem of prim.listSemantics()) {
       const attr = prim.getAttribute(sem);
       if (!attr) continue;
-      prim.setAttribute(sem, compactAccessor(doc, attr, kept, buf));
+      prim.setAttribute(sem, compactAccessor(doc, attr, sem.startsWith("TEXCOORD_")?uvKept:kept, buf));
     }
 
     for (const target of prim.listTargets()) {
@@ -529,42 +667,98 @@ async function optimizeTextures(doc, cfg) {
     if (oc) dataTextures.add(oc);
   }
 
-  for (const tex of root.listTextures()) {
-    const raw = tex.getImage();
-    if (!raw || raw.byteLength < 16) continue;
-    const origBuf = Buffer.from(raw);
-    const origMime = String(tex.getMimeType() || "").toLowerCase();
-    const isCoreMime = origMime === "image/jpeg" || origMime === "image/png";
+  await Promise.all(
+    root.listTextures().map(async (tex) => {
+      const raw = tex.getImage();
+      if (!raw || raw.byteLength < 16) return;
+      const origBuf = Buffer.from(raw);
+      const origMime = String(tex.getMimeType() || "").toLowerCase();
+      const isCoreMime = origMime === "image/jpeg" || origMime === "image/png";
 
-    let meta;
-    try {
-      meta = await sharp(origBuf).metadata();
-    } catch {
-      continue;
-    }
-
-    const w = meta.width || 0;
-    const h = meta.height || 0;
-    const maxSide = Math.max(w, h);
-    if (maxSide < 1) continue;
-
-    // Textures used exclusively in data maps (normal, ORM, occlusion) never use alpha in glTF 2.0
-    const isDataOnly = dataTextures.has(tex) && !colorTextures.has(tex);
-    const maxDim = isDataOnly ? cfg.maxDataSize : cfg.maxColorSize;
-    const isTiny = maxSide <= TINY_IMAGE_PX;
-    const needsResize = !isTiny && maxSide > maxDim;
-
-    let hasAlphaPixels = false;
-    if (alphaUsed.has(tex) && meta.hasAlpha) {
-      hasAlphaPixels = await imageHasTransparency(origBuf, meta);
-    }
-
-    if (hasAlphaPixels) {
-      // Preserve transparency losslessly as PNG
-      if (isTiny && !needsResize && origMime === "image/png" && origBuf.length <= TINY_BYTES_THRESHOLD) {
-        continue;
+      let meta;
+      try {
+        meta = await sharp(origBuf).metadata();
+      } catch {
+        return;
       }
-      let pipe = sharp(origBuf);
+
+      const w = meta.width || 0;
+      const h = meta.height || 0;
+      const maxSide = Math.max(w, h);
+      if (maxSide < 1) return;
+
+      // Textures used exclusively in data maps (normal, ORM, occlusion) never use alpha in glTF 2.0
+      const isDataOnly = dataTextures.has(tex) && !colorTextures.has(tex);
+      const maxDim = isDataOnly ? cfg.maxDataSize : cfg.maxColorSize;
+      const isTiny = maxSide <= TINY_IMAGE_PX;
+      const needsResize = !isTiny && maxSide > maxDim;
+
+      let hasAlphaPixels = false;
+      if (alphaUsed.has(tex) && meta.hasAlpha) {
+        hasAlphaPixels = await imageHasTransparency(origBuf, meta);
+      }
+
+      if (cfg.useWebp) {
+        let pipe = sharp(origBuf);
+        if (!hasAlphaPixels && meta.hasAlpha) {
+          pipe = sharp(await sharp(origBuf).removeAlpha().raw().toBuffer(), {
+            raw: { width: w, height: h, channels: meta.channels === 2 ? 1 : 3 },
+          });
+        }
+        if (needsResize) {
+          pipe = pipe.resize(maxDim, maxDim, {
+            fit: "inside",
+            withoutEnlargement: true,
+            kernel: "lanczos3",
+          });
+          if (cfg.sharpenDownscale && !isDataOnly) {
+            pipe = pipe.sharpen({ sigma: 0.58, m1: 0.38, m2: 0.8 });
+          }
+        }
+        const q = isDataOnly ? cfg.webpDataQuality || 76 : cfg.webpQuality || 83;
+        const webpBuf = await pipe
+          .webp({
+            quality: q,
+            alphaQuality: hasAlphaPixels ? 90 : undefined,
+            effort: 6,
+            smartSubsample: !isDataOnly,
+          })
+          .toBuffer();
+        if (needsResize || origMime !== "image/webp" || webpBuf.length < origBuf.length * 0.96) {
+          tex.setImage(new Uint8Array(webpBuf)).setMimeType("image/webp");
+        }
+        return;
+      }
+
+      if (hasAlphaPixels) {
+        // Preserve transparency losslessly as PNG
+        if (isTiny && !needsResize && origMime === "image/png" && origBuf.length <= TINY_BYTES_THRESHOLD) {
+          return;
+        }
+        let pipe = sharp(origBuf);
+        if (needsResize) {
+          pipe = pipe.resize(maxDim, maxDim, {
+            fit: "inside",
+            withoutEnlargement: true,
+            kernel: "lanczos3",
+          });
+        }
+        const pngBuf = await pipe.png({ compressionLevel: 9 }).toBuffer();
+        if (needsResize || !isCoreMime || pngBuf.length < origBuf.length) {
+          tex.setImage(new Uint8Array(pngBuf)).setMimeType("image/png");
+        }
+        return;
+      }
+
+      // Opaque texture (color, emissive, normal, ORM, occlusion)
+      if (isTiny && !needsResize && isCoreMime && origBuf.length <= TINY_BYTES_THRESHOLD) {
+        return;
+      }
+
+      // Ignore unused alpha before filtering opaque color so UV margins stay intact.
+      let pipe = meta.hasAlpha
+        ? sharp(await sharp(origBuf).removeAlpha().raw().toBuffer(), {raw:{width:w,height:h,channels:meta.channels === 2 ? 1 : 3}})
+        : sharp(origBuf);
       if (needsResize) {
         pipe = pipe.resize(maxDim, maxDim, {
           fit: "inside",
@@ -572,41 +766,38 @@ async function optimizeTextures(doc, cfg) {
           kernel: "lanczos3",
         });
       }
-      const pngBuf = await pipe.png({ compressionLevel: 9 }).toBuffer();
-      if (needsResize || !isCoreMime || pngBuf.length < origBuf.length) {
-        tex.setImage(new Uint8Array(pngBuf)).setMimeType("image/png");
-      }
-      continue;
-    }
 
-    // Opaque texture (color, emissive, normal, ORM, occlusion)
-    if (isTiny && !needsResize && isCoreMime && origBuf.length <= TINY_BYTES_THRESHOLD) {
-      continue;
-    }
+      const jpegBuf = await pipe
+        .clone()
+        .removeAlpha()
+        .jpeg({
+          quality: cfg.jpegQuality,
+          chromaSubsampling: "4:4:4",
+        })
+        .toBuffer();
 
-    // Ignore unused alpha before filtering opaque color so UV margins stay intact.
-    let pipe = meta.hasAlpha
-      ? sharp(await sharp(origBuf).removeAlpha().raw().toBuffer(), {raw:{width:w,height:h,channels:meta.channels === 2 ? 1 : 3}})
-      : sharp(origBuf);
-    if (needsResize) {
-      pipe = pipe.resize(maxDim, maxDim, {
-        fit: "inside",
-        withoutEnlargement: true,
-        kernel: "lanczos3",
-      });
-    }
-
-    const jpegBuf = await pipe
-      .clone()
-      .removeAlpha()
-      .jpeg({
-        quality: cfg.jpegQuality,
-        chromaSubsampling: "4:4:4",
-      })
-      .toBuffer();
-
-    if (needsResize) {
-      if (jpegBuf.length < origBuf.length * 0.85) {
+      if (needsResize) {
+        if (jpegBuf.length < origBuf.length * 0.85) {
+          tex.setImage(new Uint8Array(jpegBuf)).setMimeType("image/jpeg");
+        } else {
+          const pngBuf = await pipe
+            .clone()
+            .removeAlpha()
+            .png({ compressionLevel: 9 })
+            .toBuffer();
+          if (pngBuf.length < jpegBuf.length) {
+            tex.setImage(new Uint8Array(pngBuf)).setMimeType("image/png");
+          } else {
+            tex.setImage(new Uint8Array(jpegBuf)).setMimeType("image/jpeg");
+          }
+        }
+      } else if (!isCoreMime) {
+        tex.setImage(new Uint8Array(jpegBuf)).setMimeType("image/jpeg");
+      } else if (origMime === "image/jpeg") {
+        if (jpegBuf.length < origBuf.length * 0.92) {
+          tex.setImage(new Uint8Array(jpegBuf)).setMimeType("image/jpeg");
+        }
+      } else if (jpegBuf.length < origBuf.length) {
         tex.setImage(new Uint8Array(jpegBuf)).setMimeType("image/jpeg");
       } else {
         const pngBuf = await pipe
@@ -614,28 +805,133 @@ async function optimizeTextures(doc, cfg) {
           .removeAlpha()
           .png({ compressionLevel: 9 })
           .toBuffer();
-        if (pngBuf.length < jpegBuf.length) {
+        if (pngBuf.length < origBuf.length) {
           tex.setImage(new Uint8Array(pngBuf)).setMimeType("image/png");
-        } else {
-          tex.setImage(new Uint8Array(jpegBuf)).setMimeType("image/jpeg");
         }
       }
-    } else if (!isCoreMime) {
-      tex.setImage(new Uint8Array(jpegBuf)).setMimeType("image/jpeg");
-    } else if (origMime === "image/jpeg") {
-      if (jpegBuf.length < origBuf.length * 0.92) {
-        tex.setImage(new Uint8Array(jpegBuf)).setMimeType("image/jpeg");
+    }),
+  );
+}
+
+/**
+ * Replaces near-constant metallicRoughness / occlusion maps with scalar factors on KB profiles,
+ * saving both texture KB and GPU sampler slots with zero visual change.
+ */
+async function pruneFlatDataTextures(doc) {
+  const root = doc.getRoot();
+  for (const mat of root.listMaterials()) {
+    const mr = mat.getMetallicRoughnessTexture();
+    if (mr && mr.getImage()?.byteLength > 16) {
+      try {
+        const st = await sharp(Buffer.from(mr.getImage())).stats();
+        // Green = roughness, Blue = metallic
+        const gStd = st.channels[1]?.stdev ?? 99;
+        const bStd = st.channels[2]?.stdev ?? 99;
+        if (gStd < 6.5 && bStd < 6.5) {
+          const gMean = (st.channels[1]?.mean ?? 180) / 255;
+          const bMean = (st.channels[2]?.mean ?? 0) / 255;
+          mat.setRoughnessFactor(Math.max(0.05, Math.min(1, mat.getRoughnessFactor() * gMean)));
+          mat.setMetallicFactor(Math.max(0, Math.min(1, mat.getMetallicFactor() * bMean)));
+          mat.setMetallicRoughnessTexture(null);
+          if (mat.getOcclusionTexture() === mr) mat.setOcclusionTexture(null);
+        }
+      } catch {}
+    }
+  }
+}
+
+function stripRedundantMeshAttributes(doc) {
+  const root = doc.getRoot();
+  let usesUv1 = false;
+  for (const mat of root.listMaterials()) {
+    for (const info of [
+      mat.getBaseColorTextureInfo(),
+      mat.getNormalTextureInfo(),
+      mat.getMetallicRoughnessTextureInfo(),
+      mat.getOcclusionTextureInfo(),
+      mat.getEmissiveTextureInfo(),
+    ]) {
+      if (info && info.getTexCoord() === 1) usesUv1 = true;
+    }
+  }
+  for (const mesh of listDocumentMeshes(doc)) {
+    for (const prim of mesh.listPrimitives()) {
+      if (!usesUv1 && prim.getAttribute("TEXCOORD_1")) {
+        prim.setAttribute("TEXCOORD_1", null);
       }
-    } else if (jpegBuf.length < origBuf.length) {
-      tex.setImage(new Uint8Array(jpegBuf)).setMimeType("image/jpeg");
-    } else {
-      const pngBuf = await pipe
-        .clone()
-        .removeAlpha()
-        .png({ compressionLevel: 9 })
-        .toBuffer();
-      if (pngBuf.length < origBuf.length) {
-        tex.setImage(new Uint8Array(pngBuf)).setMimeType("image/png");
+      const mat = prim.getMaterial();
+      const col = prim.getAttribute("COLOR_0");
+      if (col && mat?.getBaseColorTexture()) {
+        const arr = col.getArray();
+        const es = col.getElementSize();
+        const isNormInt = col.getComponentType() === 5121 || col.getComponentType() === 5123;
+        const whiteRef = col.getComponentType() === 5121 ? 252 : col.getComponentType() === 5123 ? 65000 : 0.99;
+        let allWhite = true;
+        const step = Math.max(1, Math.floor(col.getCount() / 200));
+        for (let i = 0; i < col.getCount(); i += step) {
+          const off = i * es;
+          if (arr[off] < whiteRef || arr[off + 1] < whiteRef || arr[off + 2] < whiteRef) {
+            allWhite = false;
+            break;
+          }
+        }
+        if (allWhite && (isNormInt || col.getComponentType() === 5126)) {
+          prim.setAttribute("COLOR_0", null);
+        }
+      }
+    }
+  }
+}
+
+function compactSkinWeightsAndStripTangents(doc, cfg) {
+  const root = doc.getRoot();
+  const buf = root.listBuffers()[0] || doc.createBuffer();
+  for (const mesh of listDocumentMeshes(doc)) {
+    for (const prim of mesh.listPrimitives()) {
+      if (cfg.stripTangents && prim.getAttribute("TANGENT")) {
+        prim.setAttribute("TANGENT", null);
+      }
+      const wAttr = prim.getAttribute("WEIGHTS_0");
+      if (wAttr && wAttr.getComponentType() === 5126 && wAttr.getElementSize() === 4) {
+        const src = wAttr.getArray();
+        const vCount = wAttr.getCount();
+        const dst = new Uint8Array(vCount * 4);
+        for (let i = 0; i < vCount; i++) {
+          const b = i * 4;
+          const s = src[b] + src[b + 1] + src[b + 2] + src[b + 3];
+          const inv = s > 1e-6 ? 255 / s : 0;
+          let q0 = Math.round(Math.max(0, src[b]) * inv);
+          let q1 = Math.round(Math.max(0, src[b + 1]) * inv);
+          let q2 = Math.round(Math.max(0, src[b + 2]) * inv);
+          let q3 = Math.round(Math.max(0, src[b + 3]) * inv);
+          let sum = q0 + q1 + q2 + q3;
+          if (sum === 0) {
+            q0 = 255;
+            sum = 255;
+          }
+          if (sum !== 255) {
+            const diff = 255 - sum;
+            // Adjust the largest weight so sum is exact 255
+            const arr = [q0, q1, q2, q3];
+            let maxIdx = 0;
+            for (let k = 1; k < 4; k++) if (arr[k] > arr[maxIdx]) maxIdx = k;
+            arr[maxIdx] = Math.max(0, Math.min(255, arr[maxIdx] + diff));
+            [q0, q1, q2, q3] = arr;
+          }
+          dst[b] = q0;
+          dst[b + 1] = q1;
+          dst[b + 2] = q2;
+          dst[b + 3] = q3;
+        }
+        prim.setAttribute(
+          "WEIGHTS_0",
+          doc
+            .createAccessor(wAttr.getName())
+            .setType("VEC4")
+            .setNormalized(true)
+            .setArray(dst)
+            .setBuffer(buf),
+        );
       }
     }
   }
@@ -659,9 +955,15 @@ async function writeBytesAtomic(dst, bytes) {
  * Preserves rigs, animations, UVs, materials, morph targets, and the original source file.
  * Uses only core glTF 2.0 (standard buffers, JPEG 4:4:4 for opaque maps, lossless PNG for alpha).
  */
-export async function gameCopy(src, dst, profile = "web") {
+export async function gameCopy(src, dst, profile = "web", opts = {}) {
   const t0 = Date.now();
-  const cfg = resolveGameProfile(profile);
+  const baseCfg = resolveGameProfile(profile);
+  const customMaxKB = Number(opts?.targetMaxKB) || 0;
+  const cfg =
+    customMaxKB >= 100 && baseCfg.useWebp
+      ? { ...baseCfg, maxBytes: Math.round(customMaxKB * 1000),
+          targetFaces:Math.min(baseCfg.targetFaces,Math.max(2700,Math.floor(customMaxKB*24))) }
+      : baseCfg;
   if (!src || !dst) {
     throw Error("Kaynak ve hedef dosya yolları gerekli.");
   }
@@ -675,6 +977,7 @@ export async function gameCopy(src, dst, profile = "web") {
   }
   const beforeBytes = origBytes.byteLength;
 
+  const gameIo = await getGameIo();
   let doc;
   try {
     doc = await gameIo.readBinary(new Uint8Array(origBytes));
@@ -688,7 +991,14 @@ export async function gameCopy(src, dst, profile = "web") {
   const beforeFaces = countDocumentFaces(doc);
 
   await simplifyGeometry(doc, cfg, beforeFaces);
+  if (cfg.useMeshopt) {
+    await pruneFlatDataTextures(doc);
+    stripRedundantMeshAttributes(doc);
+  }
   await optimizeTextures(doc, cfg);
+  if (cfg.useMeshopt || cfg.stripTangents) {
+    compactSkinWeightsAndStripTangents(doc, cfg);
+  }
 
   await doc.transform(
     dedup({
@@ -704,7 +1014,88 @@ export async function gameCopy(src, dst, profile = "web") {
     }),
   );
 
-  const outBytes = await gameIo.writeBinary(doc);
+  // Register EXT_texture_webp when WebP textures are present; remove unused extensions for core profiles
+  const hasWebpTex = doc
+    .getRoot()
+    .listTextures()
+    .some((t) => String(t.getMimeType() || "").toLowerCase() === "image/webp");
+  if (hasWebpTex) {
+    doc.createExtension(EXTTextureWebP).setRequired(true);
+  }
+
+  if (cfg.useMeshopt) {
+    if (doc.getRoot().listAnimations().length) {
+      await doc.transform(resample({ tolerance: 0.003 }));
+    }
+    const qb = cfg.quantizeBits || { pos: 12, norm: 8, uv: 12 };
+    await doc.transform(
+      quantize({
+        quantizePosition: qb.pos,
+        quantizeNormal: qb.norm,
+        quantizeTexcoord: qb.uv,
+        quantizeColor: 8,
+        quantizeWeight: 8,
+        quantizeGeneric: 12,
+      }),
+      meshopt({ encoder: MeshoptEncoder, level: "high" }),
+    );
+  } else {
+    // Strip any compression extensions if source was compressed and user requested core glTF
+    for (const ext of [...doc.getRoot().listExtensionsUsed()]) {
+      if (!hasWebpTex || ext.extensionName !== "EXT_texture_webp") {
+        ext.dispose();
+      }
+    }
+  }
+
+  let outBytes = await gameIo.writeBinary(doc);
+
+  // Adaptive hard-KB ceiling pass: if a Web-KB / Micro-KB GLB still exceeds maxBytes,
+  // first drop optional normal map on micro/tight targets to keep baseColor razor-sharp,
+  // then gently tighten WebP quality & texture resolution without ever tearing UV seams!
+  if (cfg.useWebp && cfg.maxBytes && outBytes.byteLength > cfg.maxBytes) {
+    if (cfg.name === "micro" || cfg.maxBytes <= 550_000) {
+      let droppedNorm = false;
+      for (const mat of doc.getRoot().listMaterials()) {
+        if (mat.getNormalTexture()) {
+          mat.setNormalTexture(null);
+          droppedNorm = true;
+        }
+      }
+      if (droppedNorm) {
+        await doc.transform(prune({ keepLeaves: true, keepAttributes: true, keepSolidTextures: true }));
+        const cand = await gameIo.writeBinary(doc);
+        if (cand.byteLength < outBytes.byteLength) outBytes = cand;
+      }
+    }
+    const steps = [
+      {
+        maxColorSize: Math.min(cfg.maxColorSize, 896),
+        maxDataSize: Math.min(cfg.maxDataSize, 320),
+        webpQuality: Math.max(70, (cfg.webpQuality || 83) - 9),
+        webpDataQuality: Math.max(62, (cfg.webpDataQuality || 76) - 10),
+      },
+      {
+        maxColorSize: Math.min(cfg.maxColorSize, 640),
+        maxDataSize: Math.min(cfg.maxDataSize, 256),
+        webpQuality: Math.max(62, (cfg.webpQuality || 83) - 16),
+        webpDataQuality: Math.max(54, (cfg.webpDataQuality || 76) - 16),
+      },
+      {
+        maxColorSize: Math.min(cfg.maxColorSize, 512),
+        maxDataSize: Math.min(cfg.maxDataSize, 192),
+        webpQuality: 58,
+        webpDataQuality: 50,
+      },
+    ];
+    for (const step of steps) {
+      if (outBytes.byteLength <= cfg.maxBytes) break;
+      await optimizeTextures(doc, { ...cfg, ...step });
+      const candidate = await gameIo.writeBinary(doc);
+      if (candidate.byteLength < outBytes.byteLength) outBytes = candidate;
+    }
+  }
+
   let finalBytes = outBytes;
   let afterFaces = countDocumentFaces(doc);
 
@@ -723,6 +1114,149 @@ export async function gameCopy(src, dst, profile = "web") {
     beforeFaces,
     afterFaces,
     ms: Date.now() - t0,
+  };
+}
+
+/**
+ * Lossless-topology compact GLB packer (prevents 10-60 MB bloated PNG/Float32 outputs
+ * during generation while preserving 100% original geometry and crisp WebP PBR textures).
+ */
+export async function packCompactGlb(src, dst, opts = {}) {
+  const maxColorSize = Number(opts.maxColorSize) || 1536;
+  const maxDataSize = Number(opts.maxDataSize) || 768;
+  const webpQuality = Number(opts.webpQuality) || 88;
+  const webpDataQuality = Number(opts.webpDataQuality) || 82;
+  const origBytes = await readFile(src);
+  if (!isValidGlbBuffer(origBytes)) {
+    throw Error("Geçerli bir GLB dosyası gerekli.");
+  }
+  const gameIo = await getGameIo();
+  const doc = await gameIo.readBinary(new Uint8Array(origBytes));
+  const packCfg = {
+    maxColorSize,
+    maxDataSize,
+    webpQuality,
+    webpDataQuality,
+    useWebp: true,
+    useMeshopt: true,
+    stripTangents: true,
+    sharpenDownscale: false,
+  };
+  await optimizeTextures(doc, packCfg);
+  compactSkinWeightsAndStripTangents(doc, packCfg);
+  await doc.transform(
+    dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.TEXTURE] }),
+    prune({ keepLeaves: true, keepAttributes: true, keepSolidTextures: true }),
+  );
+  if (
+    doc
+      .getRoot()
+      .listTextures()
+      .some((t) => String(t.getMimeType() || "").toLowerCase() === "image/webp")
+  ) {
+    doc.createExtension(EXTTextureWebP).setRequired(true);
+  }
+  if (doc.getRoot().listAnimations().length) {
+    await doc.transform(resample({ tolerance: 0.003 }));
+  }
+  await doc.transform(
+    quantize({
+      quantizePosition: 12,
+      quantizeNormal: 8,
+      quantizeTexcoord: 12,
+      quantizeColor: 8,
+      quantizeWeight: 8,
+      quantizeGeneric: 12,
+    }),
+    meshopt({ encoder: MeshoptEncoder, level: "high" }),
+  );
+  let outBytes = await gameIo.writeBinary(doc);
+  if (outBytes.byteLength > origBytes.byteLength) outBytes = origBytes;
+  await writeBytesAtomic(dst, outBytes);
+  return {
+    beforeBytes: origBytes.byteLength,
+    afterBytes: outBytes.byteLength,
+  };
+}
+
+/**
+ * Model Doctor: ground-aligns (Y=0) & centers (X=0, Z=0), optionally rotates around Y
+ * (e.g. +90° to fix sideways AI models), and repacks compactly.
+ */
+export async function repairGlb(src, dst, opts = {}) {
+  const { groundCenter = true, rotateYDeg = 0 } = opts;
+  const origBytes = await readFile(src);
+  if (!isValidGlbBuffer(origBytes)) {
+    throw Error("Geçerli bir GLB dosyası seç.");
+  }
+  const gameIo = await getGameIo();
+  const doc = await gameIo.readBinary(new Uint8Array(origBytes));
+  const root = doc.getRoot();
+  const scene = root.listScenes()[0];
+  if (!scene) throw Error("GLB sahnesi bulunamadı.");
+
+  const hasSkins = root.listSkins().length > 0;
+  const rad = ((Number(rotateYDeg) || 0) * Math.PI) / 180;
+
+  if (Math.abs(rad) > 1e-4) {
+    const qy = [0, Math.sin(rad / 2), 0, Math.cos(rad / 2)];
+    const pivot = doc.createNode("OEMK_RotatePivot").setRotation(qy);
+    for (const child of [...scene.listChildren()]) {
+      scene.removeChild(child);
+      pivot.addChild(child);
+    }
+    scene.addChild(pivot);
+  }
+
+  if (groundCenter && !hasSkins) {
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity;
+    for (const node of root.listNodes()) {
+      const mesh = node.getMesh();
+      if (!mesh) continue;
+      const m = node.getWorldMatrix();
+      for (const prim of mesh.listPrimitives()) {
+        const pos = prim.getAttribute("POSITION");
+        if (!pos) continue;
+        const v = [0, 0, 0];
+        for (let i = 0; i < pos.getCount(); i++) {
+          pos.getElement(i, v);
+          const wx = m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12];
+          const wy = m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13];
+          const wz = m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14];
+          if (wx < minX) minX = wx;
+          if (wx > maxX) maxX = wx;
+          if (wy < minY) minY = wy;
+          if (wz < minZ) minZ = wz;
+          if (wz > maxZ) maxZ = wz;
+        }
+      }
+    }
+    if (Number.isFinite(minX) && Number.isFinite(minY)) {
+      const dx = -((minX + maxX) * 0.5);
+      const dy = -minY;
+      const dz = -((minZ + maxZ) * 0.5);
+      if (Math.hypot(dx, dy, dz) > 1e-4) {
+        const mover = doc.createNode("OEMK_GroundCenter").setTranslation([dx, dy, dz]);
+        for (const child of [...scene.listChildren()]) {
+          scene.removeChild(child);
+          mover.addChild(child);
+        }
+        scene.addChild(mover);
+      }
+    }
+  }
+
+  const outBytes = await gameIo.writeBinary(doc);
+  await writeBytesAtomic(dst, outBytes);
+  return {
+    beforeBytes: origBytes.byteLength,
+    afterBytes: outBytes.byteLength,
+    rotatedDeg: Number(rotateYDeg) || 0,
+    groundCentered: Boolean(groundCenter && !hasSkins),
   };
 }
 

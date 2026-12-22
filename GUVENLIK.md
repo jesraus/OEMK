@@ -1,10 +1,10 @@
 # OEMK / 3D Model Atölyesi 1.0 güvenlik kontrolleri
 
-[Resmî Windows paketi · 89,35 MB](https://github.com/jesraus/OEMK/releases/download/v1.0/OEMK-Windows.zip)
+[Resmî Windows paketi · 90,62 MB](https://github.com/jesraus/OEMK/releases/download/v1.0/OEMK-Windows.zip)
 
 | Dosya | Yayın öncesi kontrol |
 |---|---|
-| OEMK-Windows.zip | Microsoft Defender hem arşivde hem de açılmış klasörde tehdit bulmadı. ZIP için doğrulanabilen bir VirusTotal raporu elde edilemedi. |
+| OEMK-Windows.zip | Microsoft Defender hem arşivde hem de açılmış klasörde tehdit bulmadı. Yeni ZIP için tam VirusTotal raporu yok. Aşağıdaki bağlantılar içeriği değişmeyen iki dosyanın önceki raporlarıdır. |
 | OEMK.cmd | [VirusTotal · 0/61](https://www.virustotal.com/gui/file/d7272fa1f805b223bb09a552b77a9e7abf8579210ee39035853b9f1b3e0b8b2c) · Başlatma komutları [burada](OEMK.cmd) okunabilir. |
 | Studio/engines/node.exe | [VirusTotal · tespit yok](https://www.virustotal.com/gui/file/58e74bf02fc5bbacc41dcb8bef089961cd5bddd37830b87784e4fc624d145d1f) · Node.js 24.14.1 dosyasının Windows imzası geçerli. |
 
@@ -18,7 +18,7 @@ Windows’ta ZIP’in bulunduğu klasörde PowerShell aç ve aşağıdaki komutu
 Get-FileHash -Algorithm SHA256 -LiteralPath .\OEMK-Windows.zip
 ```
 
-Beklenen SHA-256 değeri `834ac5e914d8c63b95a9b56c3e82ed28e5cbe384a465ec1a44a2018b620f33e6`. Harflerin büyük veya küçük olması fark etmez. Değer farklıysa dosyayı çalıştırma. Güvenlik yazılımını açık tut.
+Beklenen SHA-256 değeri `98026d33532c8702ed1ee294ca20fd3ee8304e41bab2138cd0ba9c37ba0a47c9`. Harflerin büyük veya küçük olması fark etmez. Değer farklıysa dosyayı çalıştırma. Güvenlik yazılımını açık tut.
 
 ## Donanım ve gizlilik
 

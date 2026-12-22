@@ -2,9 +2,9 @@ OEMK / 3D Model Atölyesi 1.0
 
 1. ZIP dosyasının tamamını bir klasöre çıkar.
 2. OEMK.cmd dosyasına çift tıkla. Atölye açılırken siyah pencereyi açık bırak.
-3. Hazır örneği çevir veya kendi görselini seç.
-4. Sağdan Telefon, Web veya Yakın planı seç. Kopya hazırla düğmesine bas.
-5. Modeli indir veya oyun klasörünü seçip Projeye aktar.
+3. Önce Karakter, Nesne, Ev/Yapı veya diğer türlerden birini seç. Resmini ekle.
+4. Arka planı sil ile kesimi önizle. Çevresini çiz ile artıkları sil. Geri getir ile eksikleri boya. Uygula düğmesine bas.
+5. Üretimden sonra Küçük GLB indir veya Projeye aktar seçeneğini kullan. Varsayılan oyun boyutu sınırı 300 KB.
 6. İşin bitince sağ üstten Çıkış düğmesine bas.
 
 Üyelik gerekmez. Yazı, logo ve hazır GLB dosyaları hemen kullanılabilir.
@@ -14,5 +14,6 @@ dosyalarını (yaklaşık 17 GB) indir. Karma ikisiyle birlikte çalışır.
 Blender dosyası oluşturmak için Blender gerekir.
 
 Bu paket OEMK.cmd ile açılır. Eski OEMK.exe başlatıcılarını kullanma.
+Güncelliyorsan yeni paketi aynı klasöre çıkar. Kişisel modellerini önce yedekle.
 Destek ve doğrulama bağlantıları https://github.com/jesraus/OEMK
 Instagram https://www.instagram.com/nuveworks/

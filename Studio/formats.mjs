@@ -305,24 +305,32 @@ export async function generateLodFiles(srcPath, assetsDir, stem) {
       }
     }
 
-    // Downscale embedded textures proportionally for lighter LOD files
+    // Downscale embedded textures proportionally and pack as crisp WebP for KB-sized LODs
     for (const tex of root.listTextures()) {
       const img = tex.getImage();
       if (!img || img.byteLength < 64) continue;
       const meta = await sharp(Buffer.from(img)).metadata();
+      let pipe = sharp(Buffer.from(img));
       if (Math.max(meta.width || 0, meta.height || 0) > t.texMax) {
-        const resized = await sharp(Buffer.from(img))
-          .resize(t.texMax, t.texMax, { fit: "inside", kernel: "lanczos3" })
-          .png({ compressionLevel: 7 })
-          .toBuffer();
-        tex.setImage(new Uint8Array(resized)).setMimeType("image/png");
+        pipe = pipe.resize(t.texMax, t.texMax, { fit: "inside", kernel: "lanczos3" });
       }
+      const webpBuf = await pipe.webp({ quality: 82, effort: 5 }).toBuffer();
+      tex.setImage(new Uint8Array(webpBuf)).setMimeType("image/webp");
     }
 
     await doc.transform(prune());
     const file = cleanStem + t.suffix;
     const dst = join(assetsDir, file);
-    await io.write(dst, doc);
+    const tmpLod = dst + ".tmp";
+    await io.write(tmpLod, doc);
+    try {
+      const { packCompactGlb } = await import("./game.mjs");
+      await packCompactGlb(tmpLod, dst, { maxColorSize: t.texMax, webpQuality: 82 });
+    } catch {
+      fs.copyFileSync(tmpLod, dst);
+    } finally {
+      fs.rmSync(tmpLod, { force: true });
+    }
     created.push({
       file,
       label: t.label,

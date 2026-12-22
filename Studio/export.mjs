@@ -82,13 +82,17 @@ export function transfer(src, root) {
     : "new URL('./" + filename + "',import.meta.url).href";
   const module = join(jsDir, basename(dest) + ".mjs");
   const hasBones = Boolean(meta.skins?.length);
+  const usesMeshopt = Boolean(
+    meta.extensionsUsed?.includes("EXT_meshopt_compression") ||
+      meta.extensionsRequired?.includes("EXT_meshopt_compression"),
+  );
   fs.writeFileSync(
     module,
     `import {AnimationMixer} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-export async function addOEMK(scene, url = ${url}) {
+${usesMeshopt ? "import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';\n" : ""}export async function addOEMK(scene, url = ${url}) {
  const loader=new GLTFLoader();
- const {scene:model,animations}=await loader.loadAsync(url);
+${usesMeshopt ? " await MeshoptDecoder.ready;\n loader.setMeshoptDecoder(MeshoptDecoder);\n" : ""} const {scene:model,animations}=await loader.loadAsync(url);
  scene.add(model);
  const mixer=new AnimationMixer(model);
  let current;

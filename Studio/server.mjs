@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import net from "node:net";
 import { join, resolve, extname, dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -18,9 +19,12 @@ import {
 } from "./motion.mjs";
 import { outline } from "./outline.mjs";
 import { prepareInputImage, enhanceGlbTextures } from "./preprocess.mjs";
+import { removeBackgroundBuffer } from "./bgremove.mjs";
 import { glbToObjBuffer, glbToStlBuffer, generateLodFiles } from "./formats.mjs";
 import {
   gameCopy,
+  packCompactGlb,
+  repairGlb,
   resolveGameProfile,
   hashBufferSha256,
   statFileFingerprint,
@@ -71,6 +75,7 @@ const PROTECTED_ASSETS = new Set([
   "Atlas-CPU.glb",
   "Atlas-SkinTokens.glb",
   "Ev.glb",
+  "Ev-Hizli.glb",
   "OEMK.glb",
   "Yazi.glb",
 ]);
@@ -80,15 +85,35 @@ fs.mkdirSync(assets, { recursive: true });
 fs.mkdirSync(runDir, { recursive: true });
 fs.mkdirSync(cacheDir, { recursive: true });
 fs.mkdirSync("Deneme", { recursive: true });
-const active = () =>
-  fs
-    .readdirSync(assets)
-    .filter((s) => /^[A-Za-z0-9_-]+\.glb$/.test(s))
-    .sort(
-      (a, b) =>
-        fs.statSync(join(assets, b)).mtimeMs -
-        fs.statSync(join(assets, a)).mtimeMs,
-    );
+
+// Keep _cache bounded (max 6 entries or 350 MB LRU) so runs/ never balloons to gigabytes
+function pruneCacheDir(dir, maxEntries = 6, maxTotalBytes = 350 * 1024 * 1024) {
+  try {
+    if (!fs.existsSync(dir)) return;
+    const entries = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith(".glb"))
+      .map((f) => {
+        const p = join(dir, f);
+        const st = fs.statSync(p);
+        return { p, size: st.size, mtime: st.mtimeMs };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+    let total = 0;
+    for (let i = 0; i < entries.length; i++) {
+      total += entries[i].size;
+      if (i >= maxEntries || total > maxTotalBytes) {
+        fs.rmSync(entries[i].p, { force: true });
+      }
+    }
+  } catch {}
+}
+const assetIndex = () => fs.readdirSync(assets)
+  .filter(name => /^[A-Za-z0-9_-]+\.glb$/.test(name))
+  .map(name => ({name, stat: fs.statSync(join(assets, name), {throwIfNoEntry:false})}))
+  .filter(entry => entry.stat?.isFile())
+  .sort((a,b) => b.stat.mtimeMs - a.stat.mtimeMs);
+const active = () => assetIndex().map(e=>e.name);
 const model = (name) => {
   if (!active().includes(name)) throw Error("Model bulunamadı.");
   return join(assets, name);
@@ -126,7 +151,7 @@ function scan() {
     })
     .catch(() => hw);
 }
-let scanned = scan();
+let scanned;
 function run(exe, args, cwd = process.cwd(), stage = false, lane = null) {
   return new Promise((ok, no) => {
     if (stage && cancelledJob) return no(Error("Üretim iptal edildi."));
@@ -252,6 +277,7 @@ async function generate(data) {
   const id = name + "-" + Date.now().toString(36);
   const dir = join(runDir, id);
   fs.mkdirSync(dir);
+  try {
   const glb = join(dir, "base.glb"),
     light = join(dir, "game.glb"),
     out = join(dir, "ready.glb"),
@@ -270,7 +296,14 @@ async function generate(data) {
       job.stage = "Dış hatlar ve iç boşluklar işleniyor";
       await outline(rawImg, out, data);
       const file = id + ".glb";
-      fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
+      try {
+        await packCompactGlb(out, join(assets, file), {
+          maxColorSize: 1024,
+          webpQuality: 90,
+        });
+      } catch {
+        fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
+      }
       return { file, cacheHit: false };
     }
     const totalThreads = Math.max(2, Math.floor(cpus().length * 0.75));
@@ -288,6 +321,7 @@ async function generate(data) {
     const has1024 =
       fs.existsSync(join(trellisModels, "shape_flow_1024.gguf")) &&
       fs.existsSync(join(trellisModels, "tex_flow_1024.gguf"));
+    // 512 + --fa-fast + --xatlas keeps Dengeli ~55s; 1024 reserved for Ayrıntılı & En ayrıntılı
     const use1024Now = has1024 && (preset === "high" || preset === "ultra");
     const prepMaxSize = preset === "fast" ? 768 : 1024;
     const isHybrid = engine === "hybrid";
@@ -323,37 +357,38 @@ async function generate(data) {
         };
     const engineArgsSig = usesTrellis
       ? [
+          "v5-clean-webp",
           "res=" + (use1024Now ? "1024" : "512"),
           "steps=" +
-            (preset === "fast"
-              ? "6"
-              : preset === "normal"
-                ? "8"
-                : preset === "high"
-                  ? "9"
-                  : "12"),
+            (preset === "fast" || preset === "high"
+              ? "10"
+              : "12"),
           "atlas=" +
-            (preset === "ultra" ? "4096" : preset === "fast" ? "1024" : "2048"),
-          "texRes=" + (preset === "ultra" && use1024Now ? "1024" : "512"),
-          "boxUv=" + (preset !== "ultra"),
-          "maxTokens=" +
             (preset === "fast"
-              ? "16384"
-              : preset === "high" && use1024Now
-                ? "28672"
-                : "default"),
+              ? "1024"
+              : preset === "normal"
+                ? "1536"
+                : "2048"),
+          "texRes=" + (preset === "ultra" && use1024Now ? "1024" : "512"),
+          "uv=" + (preset === "fast" ? "box" : "xatlas"),
+          "faFast=" + (preset !== "ultra"),
+          "maxTokens=" +
+            (preset === "high" && use1024Now
+              ? "32768"
+              : "default"),
           "sched=" + (isHybrid ? "off" : "on"),
-          "webp=off",
+          "webp=on",
         ]
       : isHybrid
         ? [
             "provider=cpu",
-            "resolution=" + (preset === "fast" ? "192" : "256"),
+            "resolution=256",
             "step=2",
-            "smooth=1",
+            "smooth=2",
           ]
         : [
             "provider=" + (data.accelerate ? "auto" : "cpu"),
+            "cutout=v5",
             "resolution=" +
               (preset === "fast"
                 ? "192"
@@ -362,9 +397,11 @@ async function generate(data) {
                   : preset === "high"
                     ? "320"
                     : "384"),
-            "step=" + (preset === "high" || preset === "ultra" ? "1" : "2"),
-            "smooth=1",
+            "step=" + (preset === "fast" ? "2" : "1"),
+            "smooth=2",
           ];
+    const trimFloor = data.kind==="character" && data.trimFloor && propMode==="none" && !data.cleaned;
+    if(trimFloor) engineArgsSig.push("trim-floor-v1");
     const cacheKey = buildGenerationCacheKey({
       imageHash: hashBufferSha256(rawImgBuf),
       engine: isHybrid ? "hybrid" : isGpu ? "gpu" : "cpu",
@@ -393,18 +430,45 @@ async function generate(data) {
       job.stage = "Önbellekten ham 3B model alındı · Son işleme geçiliyor";
       job.percent = 76;
     } else {
-      job.stage = "Görsel optimize ediliyor";
+      job.stage = "Görsel ve arka plan temizleniyor";
       job.percent = 8;
       const prepImg = join(dir, "prepared.png");
-      const prep = await prepareInputImage(rawImg, prepImg, {
+      let prep = await prepareInputImage(rawImg, prepImg, {
         forcePreMatted: Boolean(data.cleaned),
         maxSize: prepMaxSize,
       });
+      // Auto anti-speckle background removal before 3D engines so stray dots never turn into 3D blobs
+      if ((!prep.preMatted || trimFloor) && !cancelledJob) {
+        try {
+          const matted = await removeBackgroundBuffer(rawImgBuf, {
+            trimFloor,
+            fastCpu: preset==="fast",
+            runFn: hasGpuEng ? run : null,
+            trellisExe,
+            modelsDir: trellisModels,
+            runDir,
+            threads: totalThreads,
+            erodePx: 0,
+          });
+          if (!cancelledJob && matted?.buffer?.length > 128) {
+            const cleanSrc = join(dir, "automatted.png");
+            fs.writeFileSync(cleanSrc, matted.buffer);
+            prep = await prepareInputImage(cleanSrc, prepImg, {
+              forcePreMatted: true,
+              maxSize: prepMaxSize,
+            });
+          }
+        } catch {
+          // Fall back to prepared opaque image if pre-matting fails
+        }
+      }
       if (cancelledJob) throw Error("Üretim iptal edildi.");
       const img = prep.path;
 
       const buildTrellisArgs = (useSched = false, threadsStr = threadCount) => {
         const use1024 = use1024Now;
+        // 10+ steps prevents the 8-step voxel explosion & shattered UV shards measured on RTX 5060
+        const stepCount = preset === "fast" || preset === "high" ? "10" : "12";
         const args = [
           img,
           glb,
@@ -413,42 +477,33 @@ async function generate(data) {
           "--res",
           use1024 ? "1024" : "512",
           "--require-gpu",
-          "--fa-fast",
+          preset === "fast" ? "--box-uv" : "--xatlas",
           "--threads",
           threadsStr,
           "--steps",
-          preset === "fast"
-            ? "6"
-            : preset === "normal"
-              ? "8"
-              : preset === "high"
-                ? "9"
-                : "12",
+          stepCount,
           "--atlas",
-          preset === "ultra"
-            ? "4096"
-            : preset === "fast"
-              ? "1024"
-              : "2048",
+          preset === "fast" ? "1024" : preset === "normal" ? "1536" : "2048",
           "--webp",
-          "off",
+          "on",
         ];
+        // F16 Tensor Cores give 2.5x-3.5x speedup on fast/normal/high; ultra keeps full F32 attention
+        if (preset !== "ultra") args.push("--fa-fast");
         if (useSched) args.push("--sched", "off");
         if (preset === "ultra" && use1024) {
           args.push("--tex-res", "1024");
         } else {
           args.push("--tex-res", "512");
         }
-        if (preset !== "ultra") args.push("--box-uv");
-        if (preset === "fast") args.push("--max-tokens", "16384");
-        else if (preset === "high" && use1024)
-          args.push("--max-tokens", "28672");
+        if (preset === "high" && use1024)
+          args.push("--max-tokens", "32768");
         const seedNum = Number.parseInt(data.seed, 10);
         if (Number.isFinite(seedNum) && seedNum > 0)
           args.push("--seed", String(seedNum));
-        if (data.guidance === "sharp") args.push("--gss", "8.5", "--gsh", "9.0");
+        // Subtle guidance avoids bloated shoulders & over-cooked geometry
+        if (data.guidance === "sharp") args.push("--gss", "7.8", "--gsh", "8.0");
         else if (data.guidance === "max")
-          args.push("--gss", "9.5", "--gsh", "10.5");
+          args.push("--gss", "8.4", "--gsh", "8.8");
         return { args, use1024 };
       };
 
@@ -480,7 +535,7 @@ async function generate(data) {
             "--models",
             tripoDir,
             "--resolution",
-            preset === "fast" ? "160" : "192",
+            preset === "fast" ? "128" : "192",
             "--step",
             "2",
             "--smooth",
@@ -562,11 +617,11 @@ async function generate(data) {
             "--models",
             tripoDir,
             "--resolution",
-            preset === "fast" ? "192" : "256",
+            "256",
             "--step",
             "2",
             "--smooth",
-            "1",
+            "2",
           ];
           if (prep.preMatted) modeladoArgs.push("--keep-background");
           await run(modeladoExe, modeladoArgs, dir, true, "cpu");
@@ -603,17 +658,11 @@ async function generate(data) {
           "--models",
           tripoDir,
           "--resolution",
-          preset === "fast"
-            ? "192"
-            : preset === "normal"
-              ? "256"
-              : preset === "high"
-                ? "320"
-                : "384",
+          preset === "fast" ? "192" : preset === "normal" ? "256" : preset === "high" ? "320" : "384",
           "--step",
-          preset === "high" || preset === "ultra" ? "1" : "2",
+          preset === "fast" ? "2" : "1",
           "--smooth",
-          "1",
+          "2",
         ];
         if (prep.preMatted) modeladoArgs.push("--keep-background");
         await run(modeladoExe, modeladoArgs, dir, true, "cpu");
@@ -628,12 +677,22 @@ async function generate(data) {
 
   if (cancelledJob) throw Error("Üretim iptal edildi.");
 
+  const autoWebKb = Boolean(data.autoWebKb) && mode !== "original" && mode !== "skeleton";
+  const saveCompactAsset = async (srcPath, fileName, opts = {}) => {
+    const dstPath = join(assets, fileName);
+    try {
+      await packCompactGlb(srcPath, dstPath, opts);
+    } catch {
+      fs.copyFileSync(srcPath, dstPath, fs.constants.COPYFILE_EXCL);
+    }
+  };
+
   const postProcess = async () => {
 
   const rawBudget = Number(data.budget);
-  const budget = [12000, 24000, 48000, 64000, 120000, 0].includes(rawBudget)
+  const budget = [8000, 12000, 24000, 48000, 64000, 120000, 0].includes(rawBudget)
     ? rawBudget
-    : 64000;
+    : 24000;
 
   // 1. Original unmodified GLB (skip optimize; optional prop remove/detach if requested)
   if (mode === "original") {
@@ -646,19 +705,11 @@ async function generate(data) {
         propMode === "detach" ? propsOut : null,
       );
       const origFile = id + "-Original.glb";
-      fs.copyFileSync(
-        cleanOrig,
-        join(assets, origFile),
-        fs.constants.COPYFILE_EXCL,
-      );
+      await saveCompactAsset(cleanOrig, origFile, { maxColorSize: 1536, webpQuality: 90 });
       let propsFile;
       if (sp.propsWritten && fs.existsSync(propsOut)) {
         propsFile = id + "-Props.glb";
-        fs.copyFileSync(
-          propsOut,
-          join(assets, propsFile),
-          fs.constants.COPYFILE_EXCL,
-        );
+        await saveCompactAsset(propsOut, propsFile, { maxColorSize: 1024, webpQuality: 86 });
       }
       return {
         file: origFile,
@@ -672,9 +723,9 @@ async function generate(data) {
             : "Ayrılacak belirgin el/sırt eşyası bulunmadı; orijinal korundu.",
       };
     }
-    job.stage = "Orijinal GLB değiştirilmeden kaydediliyor";
+    job.stage = "Orijinal model sıkıştırılmış net biçimde kaydediliyor";
     const origFile = id + "-Original.glb";
-    fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    await saveCompactAsset(glb, origFile, { maxColorSize: 1536, webpQuality: 90 });
     return {
       file: origFile,
       variants: { original: origFile },
@@ -746,10 +797,11 @@ async function generate(data) {
     };
   }
 
-  // 3. Both: Original unmodified + Adapted rig + Separate Skeleton-only GLB (+ optional detached Props GLB)
+  // 3. Both: Compact Original + Adapted rig + Separate Skeleton-only GLB (+ optional detached Props GLB)
   if (mode === "both") {
     const origFile = id + "-Original.glb";
-    fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    if (!fromImage) fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    else await saveCompactAsset(glb, origFile, { maxColorSize: 1536, webpQuality: 90 });
     if (alreadySkinned) {
       job.stage = "Mevcut iskelet ve animasyonlar ayrı dosyalara çıkarılıyor";
       const rigFile = id + ".glb";
@@ -769,7 +821,7 @@ async function generate(data) {
     }
     job.stage = "Oyun için sadeleştiriliyor";
     job.percent = 84;
-    await optimize(glb, light, budget);
+    await optimize(glb, light, budget, { enhanceTextures: !autoWebKb });
     if (cancelledJob) throw Error("Üretim iptal edildi.");
     job.stage =
       propMode === "remove" || propMode === "detach"
@@ -777,6 +829,7 @@ async function generate(data) {
         : "Uyarlanmış iskelet, 10 hareket ve ayrı iskelet üretiliyor";
     job.percent = 92;
     const res = await rig(light, out, {
+      trimFloor: Boolean(data.trimFloor),
       propLock,
       propMode,
       jointAdjust,
@@ -794,7 +847,7 @@ async function generate(data) {
     }
     const rigFile = id + ".glb";
     const skelFile = id + "-Skeleton.glb";
-    fs.copyFileSync(out, join(assets, rigFile), fs.constants.COPYFILE_EXCL);
+    await saveCompactAsset(out, rigFile, { maxColorSize: 1024, webpQuality: 86 });
     fs.copyFileSync(
       skelOut,
       join(assets, skelFile),
@@ -803,11 +856,7 @@ async function generate(data) {
     let propsFile;
     if (res.propsWritten && fs.existsSync(propsOut)) {
       propsFile = id + "-Props.glb";
-      fs.copyFileSync(
-        propsOut,
-        join(assets, propsFile),
-        fs.constants.COPYFILE_EXCL,
-      );
+      await saveCompactAsset(propsOut, propsFile, { maxColorSize: 1024, webpQuality: 86 });
     }
     const info =
       res.propTriangles > 0
@@ -824,7 +873,7 @@ async function generate(data) {
         skeleton: skelFile,
         props: propsFile,
       },
-      info,
+      info:res.floorTriangles ? "Ayaklardan kopuk zemin parçaları hareketli kopyadan çıkarıldı." : info,
     };
   }
 
@@ -843,7 +892,7 @@ async function generate(data) {
     }
     job.stage = "Oyun için sadeleştiriliyor";
     job.percent = 84;
-    await optimize(glb, light, budget);
+    await optimize(glb, light, budget, { enhanceTextures: !autoWebKb });
     if (cancelledJob) throw Error("Üretim iptal edildi.");
     job.stage =
       propMode === "remove" || propMode === "detach"
@@ -851,6 +900,7 @@ async function generate(data) {
         : "İskelet ve 10 hareket ekleniyor";
     job.percent = 92;
     const res = await rig(light, out, {
+      trimFloor: Boolean(data.trimFloor),
       propLock,
       propMode,
       jointAdjust,
@@ -859,7 +909,7 @@ async function generate(data) {
       keepOriginalOnUnreliable: false,
     });
     const origFile = id + "-Original.glb";
-    fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    await saveCompactAsset(glb, origFile, { maxColorSize: 1536, webpQuality: 90 });
     if (res.skipped) {
       return {
         file: origFile,
@@ -868,15 +918,11 @@ async function generate(data) {
       };
     }
     const rigFile = id + ".glb";
-    fs.copyFileSync(out, join(assets, rigFile), fs.constants.COPYFILE_EXCL);
+    await saveCompactAsset(out, rigFile, { maxColorSize: 1024, webpQuality: 86 });
     let propsFile;
     if (res.propsWritten && fs.existsSync(propsOut)) {
       propsFile = id + "-Props.glb";
-      fs.copyFileSync(
-        propsOut,
-        join(assets, propsFile),
-        fs.constants.COPYFILE_EXCL,
-      );
+      await saveCompactAsset(propsOut, propsFile, { maxColorSize: 1024, webpQuality: 86 });
     }
     const info =
       res.propTriangles > 0
@@ -918,23 +964,56 @@ async function generate(data) {
     ]);
     const file = id + ".glb";
     const origFile = id + "-Original.glb";
-    fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
-    fs.copyFileSync(glb, join(assets, origFile), fs.constants.COPYFILE_EXCL);
+    await saveCompactAsset(out, file, { maxColorSize: 1024, webpQuality: 86 });
+    await saveCompactAsset(glb, origFile, { maxColorSize: 1536, webpQuality: 90 });
     return { file, variants: { original: origFile, rigged: file } };
   }
 
-  // 6. Static categories (object, building, gear, accessory) — unchanged flow
-  job.stage = "Oyun için sadeleştiriliyor";
-  await optimize(glb, light, budget);
+  // 6. Static categories (object, building, gear, accessory) — compact KB-first output
+  job.stage = "Oyun için sadeleştiriliyor ve sıkıştırılıyor";
+  await optimize(glb, light, budget, { enhanceTextures: !autoWebKb });
   if (cancelledJob) throw Error("Üretim iptal edildi.");
   fs.copyFileSync(light, out);
   const file = id + ".glb";
-  fs.copyFileSync(out, join(assets, file), fs.constants.COPYFILE_EXCL);
+  await saveCompactAsset(out, file, { maxColorSize: 1024, webpQuality: 86 });
   return { file };
   };
 
   const result = await postProcess();
+  if (autoWebKb && result?.file && !result.warning && fs.existsSync(join(assets, result.file))) {
+    try {
+      job.stage = "Web oyunu için KB sürümü sıkıştırılıyor";
+      job.percent = 96;
+      const kbStem = result.file.replace(/\.glb$/i, "");
+      const kbFile = kbStem + "-Game-WebKB.glb";
+      const kbDst = join(assets, kbFile);
+      // Use raw uncompressed `out` when available to avoid double-WebP generation loss & save ~3s!
+      const kbSrc = fs.existsSync(out) ? out : join(assets, result.file);
+      const limit=[200,300,500,850].includes(+data.targetMaxKB)?+data.targetMaxKB:300;
+      const kbInfo = await gameCopy(kbSrc, kbDst, limit<=300?"micro":"webkb", {targetMaxKB:limit});
+      const kbSizeText = kbInfo.afterBytes >= 1e6
+        ? (kbInfo.afterBytes / 1e6).toFixed(2) + " MB"
+        : Math.round(kbInfo.afterBytes / 1e3) + " KB";
+      const prevInfo = result.info ? result.info + " · " : "";
+      return {
+        ...result,
+        file: kbFile,
+        fullFile: result.file,
+        variants: { ...(result.variants || {}), webkb: kbFile, full: result.file },
+        info: prevInfo + (kbInfo.afterBytes>limit*1000 ? "Hedef aşıldı. Kopya " : "Oyun kopyası hazır · ") + kbSizeText,
+        kbInfo,
+        cacheHit,
+      };
+    } catch {
+      // If KB pass fails for any reason, still return the full model cleanly
+    }
+  }
   return { ...result, cacheHit };
+  } finally {
+    // Always clean up per-job intermediate directory & bound _cache LRU so runs/ stays lightweight
+    fs.rmSync(dir, { recursive: true, force: true });
+    pruneCacheDir(cacheDir);
+  }
 }
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -1027,54 +1106,34 @@ const server = createServer(async (req, res) => {
         }
         case "bgremove": {
           if (job.busy) throw Error("Üretim sürerken arka plan silinemez.");
-          const trellisExe = resolve("engines/trellis/trellis-cli.exe");
-          const modelsDir = resolve("engines/trellis-models");
-          if (
-            !fs.existsSync(trellisExe) ||
-            !fs.existsSync(join(modelsDir, "birefnet.gguf"))
-          )
-            throw Error("Yerel BiRefNet GPU modeli kurulu değil.");
           const match = String(data.image || "").match(
-            /^data:image\/(png|jpeg);base64,/,
+            /^data:image\/(png|jpeg|webp);base64,/,
           );
-          if (!match) throw Error("PNG veya JPEG görseli gerekli.");
-          const bgDir = join(runDir, "_bg_" + Date.now().toString(36));
-          fs.mkdirSync(bgDir, { recursive: true });
-          try {
-            const rawImg = join(bgDir, "in." + match[1]);
-            const outPrefix = join(bgDir, "out.glb");
-            fs.writeFileSync(
-              rawImg,
-              Buffer.from(data.image.slice(match[0].length), "base64"),
-            );
-            const t0 = Date.now();
-            await run(
-              trellisExe,
-              [
-                rawImg,
-                outPrefix,
-                "--models",
-                modelsDir,
-                "--bg-only",
-                "--birefnet",
-                "--dump-bg",
-                "--require-gpu",
-                "--threads",
-                String(Math.max(2, cpus().length)),
-              ],
-              bgDir,
-            );
-            const cutoutPath = join(bgDir, "out_cutout.png");
-            if (!fs.existsSync(cutoutPath))
-              throw Error("BiRefNet kesim çıktısı oluşturulamadı.");
-            const b64 = fs.readFileSync(cutoutPath).toString("base64");
-            return send({
-              image: "data:image/png;base64," + b64,
-              elapsedMs: Date.now() - t0,
-            });
-          } finally {
-            fs.rmSync(bgDir, { recursive: true, force: true });
-          }
+          if (!match) throw Error("PNG, JPEG veya WebP görseli gerekli.");
+          const rawBuf = Buffer.from(data.image.slice(match[0].length), "base64");
+          const t0 = Date.now();
+          const res = await removeBackgroundBuffer(rawBuf, {
+            trimFloor: Boolean(data.trimFloor),
+            reselect: true,
+            forceAi: Boolean(data.forceAi),
+            fastCpu: Boolean(data.fastCpu),
+            runFn: run,
+            trellisExe: resolve("engines/trellis/trellis-cli.exe"),
+            modelsDir: resolve("engines/trellis-models"),
+            runDir,
+            threads: Math.max(2, cpus().length),
+            erodePx: Number(data.erodePx) || 0,
+            tolerance: Number(data.tolerance) || 54,
+            preferCpu: Boolean(data.preferCpu),
+          });
+          return send({
+            image: "data:image/png;base64," + res.buffer.toString("base64"),
+            elapsedMs: Date.now() - t0,
+            method: res.method,
+            floorPixels: res.floorPixels,
+            islandsRemoved: res.islandsRemoved,
+            holesFilled: res.holesFilled,
+          });
         }
         case "retexture": {
           if (job.busy) throw Error("Üretim sürerken malzeme kaydedilemez.");
@@ -1104,7 +1163,16 @@ const server = createServer(async (req, res) => {
           ) {
             outFile = stem + "-PBR-" + ++n + ".glb";
           }
-          await io.write(join(assets, outFile), doc);
+          const tmpPbr = join(runDir, "_pbr_" + Date.now().toString(36) + ".glb");
+          try {
+            await io.write(tmpPbr, doc);
+            await packCompactGlb(tmpPbr, join(assets, outFile), {
+              maxColorSize: 1536,
+              webpQuality: 88,
+            });
+          } finally {
+            fs.rmSync(tmpPbr, { force: true });
+          }
           return send({
             file: outFile,
             files: active(),
@@ -1148,7 +1216,7 @@ const server = createServer(async (req, res) => {
           const cfg = resolveGameProfile(data.profile);
           const stem =
             srcName
-              .replace(/-Game-(Mobile|Web|Hero)(-\d+)?\.glb$/i, "")
+              .replace(/-Game-(Micro|WebKB|Mobile|Web|Hero)(-\d+)?\.glb$/i, "")
               .replace(/\.glb$/i, "")
               .slice(0, 48) || "Model";
           const tmpOut = join(
@@ -1160,7 +1228,9 @@ const server = createServer(async (req, res) => {
               ".glb",
           );
           try {
-            const info = await gameCopy(srcPath, tmpOut, cfg.name);
+            const info = await gameCopy(srcPath, tmpOut, cfg.name, {
+              targetMaxKB: Number(data.targetMaxKB) || 0,
+            });
             let outFile = `${stem}-Game-${cfg.label}.glb`;
             let n = 1;
             while (true) {
@@ -1197,6 +1267,63 @@ const server = createServer(async (req, res) => {
           } finally {
             fs.rmSync(tmpOut, { force: true });
           }
+        }
+        case "repair": {
+          if (job.busy) throw Error("Üretim sürerken model onarılamaz.");
+          const srcName = String(data.file || "");
+          const srcPath = model(srcName);
+          const stem =
+            srcName
+              .replace(/-Fixed(-\d+)?\.glb$/i, "")
+              .replace(/\.glb$/i, "")
+              .slice(0, 48) || "Model";
+          const tmpOut = join(
+            runDir,
+            "_fix_" + Date.now().toString(36) + "_" + randomBytes(3).toString("hex") + ".glb",
+          );
+          try {
+            const info = await repairGlb(srcPath, tmpOut, {
+              groundCenter: data.groundCenter !== false,
+              rotateYDeg: Number(data.rotateYDeg) || 0,
+            });
+            let outFile = `${stem}-Fixed.glb`;
+            let n = 1;
+            while (fs.existsSync(join(assets, outFile)) || PROTECTED_ASSETS.has(outFile)) {
+              outFile = `${stem}-Fixed-${++n}.glb`;
+            }
+            fs.copyFileSync(tmpOut, join(assets, outFile), fs.constants.COPYFILE_EXCL);
+            return send({
+              file: outFile,
+              files: active(),
+              ...info,
+            });
+          } finally {
+            fs.rmSync(tmpOut, { force: true });
+          }
+        }
+        case "cache-clear": {
+          if (job.busy) throw Error("Üretim sürerken önbellek temizlenemez.");
+          let freed = 0;
+          const measureAndClean = (dirPath) => {
+            if (!fs.existsSync(dirPath)) return;
+            for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+              const full = join(dirPath, entry.name);
+              if (entry.isDirectory()) {
+                measureAndClean(full);
+                if (full !== cacheDir) {
+                  try { fs.rmSync(full, { recursive: true, force: true }); } catch {}
+                }
+              } else {
+                try {
+                  freed += fs.statSync(full).size;
+                  fs.rmSync(full, { force: true });
+                } catch {}
+              }
+            }
+          };
+          measureAndClean(runDir);
+          fs.mkdirSync(cacheDir, { recursive: true });
+          return send({ ok: true, freedMB: +(freed / 1024 / 1024).toFixed(1) });
         }
         case "cancel":
           if (!job.busy) return send({ ok: true });
@@ -1241,7 +1368,7 @@ const server = createServer(async (req, res) => {
           return send({sha,freeGB: (freemem()/1024**3).toFixed(1)});
         }
         case "hardware":
-          if (data.refresh) scanned = scan();
+          if (data.refresh || !scanned) scanned = scan();
           return send(await scanned);
         case "blend": {
           const f = model(data.file);
@@ -1287,10 +1414,15 @@ const server = createServer(async (req, res) => {
         }
         case "state": {
           const {cpu:hasCpu,gpu:hasGpu}=availability();
+          if (data.progressOnly && job.busy && !job.previewFile) return send({ job });
+          const entries = assetIndex();
+          const list = entries.map(e=>e.name);
+          const fileSizes = Object.fromEntries(entries.map(e => [e.name, e.stat.size]));
           return send({
             job,
             projects: projects(),
-            files: active(),
+            files: list,
+            fileSizes,
             protected: [...PROTECTED_ASSETS],
             blender: fs.existsSync(blend) ? blenderInfo.version || "Hazır" : "",
             cpu: hasCpu,
@@ -1313,6 +1445,8 @@ const server = createServer(async (req, res) => {
                   busy: false,
                   percent: 100,
                   file: result.file,
+                  fullFile: result.fullFile || "",
+                  kbInfo: result.kbInfo || null,
                   variants: result.variants || null,
                   warning: result.warning || "",
                   info: job.fallback || result.info || "",
@@ -1339,7 +1473,31 @@ const server = createServer(async (req, res) => {
           return send({ dir });
         }
         case "export":
-          return send(transfer(model(data.file), data.project));
+        case "small-glb": {
+          if(job.busy)throw Error("Önce devam eden işlemin bitmesini bekle.");
+          const src=model(data.file);
+          const target=[200,300,500,850].includes(+data.targetMaxKB)? +data.targetMaxKB:300;
+          const original=fs.statSync(src).size;
+          let dest=src;
+          if(data.compact!==false && original>target*1000) {
+            const key=createHash("sha256").update(fs.readFileSync(src)).update("three-v2-"+target).digest("hex");
+            dest=join(runDir,"_three",key,data.file);
+            if(!fs.existsSync(dest)){
+              await gameCopy(src,dest,target<=300?"micro":"webkb",{targetMaxKB:target});
+              if(fs.statSync(dest).size>target*1000 && target>300){
+                const other=dest+".tmp.glb";
+                await gameCopy(src,other,"micro",{targetMaxKB:target});
+                if(fs.statSync(other).size<fs.statSync(dest).size)fs.renameSync(other,dest);
+                else fs.unlinkSync(other);
+              }
+            }
+          }
+          const bytes=fs.statSync(dest).size;
+          if(data.compact!==false && bytes>target*1000)
+            throw Error("Bu model "+Math.ceil(bytes/1000)+" KB’a indi. "+target+" KB sınırı aşılacağı için aktarılmadı. Daha yüksek bir sınır seç.");
+          if(route==="/api/small-glb")return send(fs.readFileSync(dest),200,"model/gltf-binary");
+          return send({...transfer(dest,data.project),bytes,original});
+        }
         case "open": {
           const f = model(data.file);
           if (data.blender) {
@@ -1400,17 +1558,40 @@ server.on("error", (err) => {
   );
   process.exit(1);
 });
-server.listen(port, "127.0.0.1",()=>{
- port=server.address().port;
- origin="http://127.0.0.1:"+port;
- if(desktop){
+function showStudio(){
+   last = Date.now();
    console.log(origin);
    const edge=join(process.env["ProgramFiles(x86)"]||"C:/Program Files (x86)","Microsoft/Edge/Application/msedge.exe");
    const setup=fs.existsSync(edge)?[edge,["--app="+origin,"--window-size=1440,930"]]:["explorer.exe",[origin]];
    const browser=spawn(...setup,{detached:true,stdio:"ignore"});
    browser.on("error",()=>console.log(origin)); browser.unref();
- }
-});
+}
+function startStudio(){
+ server.listen(port, "127.0.0.1",()=>{
+   port=server.address().port;
+   origin="http://127.0.0.1:"+port;
+   if(desktop) showStudio();
+ });
+}
+if (desktop) {
+ // A second click asks the already running local process to open its own address.
+ // No URL, token, command or model path is exchanged over the pipe.
+ const pipe = "\\\\.\\pipe\\oemk-" + createHash("sha256").update(process.cwd().toLowerCase()).digest("hex").slice(0,24);
+ const instance=net.createServer(socket=>{
+   socket.on("error",()=>{});
+   if (port && Date.now()-lastOpened>1800) {lastOpened=Date.now();showStudio()}
+   socket.end();
+ });
+ let lastOpened=Date.now();
+ instance.on("error",err=>{
+   if(err.code!=="EADDRINUSE") throw err;
+   const request=net.connect(pipe);
+   request.once("error",()=>{console.error("OEMK zaten açık. Açık pencereyi kontrol et.");process.exitCode=1});
+   request.setTimeout(2000,()=>request.destroy());
+   request.resume();
+ });
+ instance.listen(pipe,startStudio);
+} else startStudio();
 setInterval(() => {
   if (!job.busy && Date.now() - last > 180000) process.exit(0);
 }, 20000).unref();

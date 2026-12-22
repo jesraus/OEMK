@@ -1,5 +1,10 @@
 import { Document, NodeIO } from "@gltf-transform/core";
 import {
+  EXTMeshoptCompression,
+  EXTTextureWebP,
+  KHRMeshQuantization,
+} from "@gltf-transform/extensions";
+import {
   simplify,
   weld,
   dedup,
@@ -7,22 +12,34 @@ import {
   transformPrimitive,
   cloneDocument,
 } from "@gltf-transform/functions";
-import { MeshoptSimplifier } from "meshoptimizer";
+import { MeshoptSimplifier, MeshoptDecoder, MeshoptEncoder } from "meshoptimizer";
 import { Vector3, Quaternion, Euler, Matrix4 } from "three";
 import { readFile, copyFile } from "node:fs/promises";
 import { enhanceGlbTextures } from "./preprocess.mjs";
 
-export const io = new NodeIO().setLogger({
-  warn() {},
-  debug() {},
-  info() {},
-  error: console.error,
-});
+await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready]);
+export const io = new NodeIO()
+  .registerExtensions([
+    EXTMeshoptCompression,
+    EXTTextureWebP,
+    KHRMeshQuantization,
+  ])
+  .registerDependencies({
+    "meshopt.decoder": MeshoptDecoder,
+    "meshopt.encoder": MeshoptEncoder,
+  })
+  .setLogger({
+    warn() {},
+    debug() {},
+    info() {},
+    error: console.error,
+  });
 
 const V = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 async function readDoc(src) {
+  await MeshoptDecoder.ready;
   return io.readBinary(new Uint8Array(await readFile(src)));
 }
 
@@ -47,6 +64,19 @@ function robustMedian(arr, def = 0) {
   const lim = Math.max(mad * 2.5, 1e-4);
   const inliers = arr.filter((v) => Math.abs(v - m) <= lim);
   return median(inliers, m);
+}
+
+// Geometric mid-depth with outlier guard: rejects far-protruding backpacks/shields while avoiding front-surface density bias
+function midDepth1D(vals, def = 0, maxHalfSpan = Infinity) {
+  if (!vals.length) return def;
+  if (vals.length < 6) return robustMedian(vals, def);
+  let pool = vals;
+  if (Number.isFinite(maxHalfSpan) && maxHalfSpan > 0) {
+    const mode = findDenseMode1D(vals, maxHalfSpan * 0.55, robustMedian(vals, def));
+    const inliers = vals.filter((v) => Math.abs(v - mode) <= maxHalfSpan);
+    if (inliers.length >= 6) pool = inliers;
+  }
+  return (quantile(pool, 0.14, def) + quantile(pool, 0.86, def)) * 0.5;
 }
 
 function robustCenter3(pts, defVec = V()) {
@@ -177,6 +207,35 @@ export async function optimize(src, dst, budget, opts = {}) {
     if (m && m !== mesh) m.dispose();
   }
   const ps = mesh.listPrimitives();
+  // Remove tiny disconnected floating 3D shards (< 1.5% of largest connected mesh component)
+  if (opts.removeFloatingIslands !== false) {
+    for (const p of ps) {
+      if (p.getMode() !== 4) continue;
+      const pos = p.getAttribute("POSITION");
+      if (!pos) continue;
+      const idxAcc = p.getIndices();
+      const triCount = Math.floor((idxAcc ? idxAcc.getCount() : pos.getCount()) / 3);
+      if (triCount < 120) continue;
+      const allTris = Array.from({ length: triCount }, (_, i) => i);
+      const comps = splitTriConnectedComponents(p, allTris);
+      if (comps.length <= 1) continue;
+      let maxCompLen = 0;
+      for (const c of comps) if (c.length > maxCompLen) maxCompLen = c.length;
+      const minKeep = Math.max(24, Math.floor(maxCompLen * 0.015));
+      const keptTris = [];
+      let dropped = 0;
+      for (const c of comps) {
+        if (c.length >= minKeep) {
+          for (let k = 0; k < c.length; k++) keptTris.push(c[k]);
+        } else {
+          dropped += c.length;
+        }
+      }
+      if (dropped > 0 && keptTris.length >= 24 && dropped < triCount * 0.35) {
+        compactPrimitiveByTris(doc, p, keptTris);
+      }
+    }
+  }
   const count = ps.reduce(
     (v, p) =>
       v +
@@ -187,24 +246,165 @@ export async function optimize(src, dst, budget, opts = {}) {
   if (budget && count > budget) {
     await MeshoptSimplifier.ready;
     const simpError =
-      opts.error !== undefined ? Number(opts.error) : hasUV ? 0.0012 : 0.0025;
+      opts.error !== undefined ? Number(opts.error) : hasUV ? 0.008 : 0.012;
     const simpLockBorder =
       opts.lockBorder !== undefined ? Boolean(opts.lockBorder) : hasUV;
-    const ops = [
-      ...(hasUV && simpLockBorder ? [] : [weld()]),
-      simplify({
-        simplifier: MeshoptSimplifier,
-        ratio: budget / count,
-        error: simpError,
-        lockBorder: simpLockBorder,
-      }),
-      dedup(),
-      prune(),
-    ];
-    await doc.transform(...ops);
+    if (!hasUV) {
+      await doc.transform(weld());
+    }
+    const buf = root.listBuffers()[0] || doc.createBuffer();
+    let usedAttrSimp = false;
+    if (typeof MeshoptSimplifier.simplifyWithAttributes === "function") {
+      for (const p of mesh.listPrimitives()) {
+        if (p.getMode() !== 4) continue;
+        const pos = p.getAttribute("POSITION");
+        if (!pos) continue;
+        const vCount = pos.getCount();
+        const idxAcc = p.getIndices();
+        const rawIdxCount = idxAcc ? idxAcc.getCount() : vCount;
+        const triCnt = Math.floor(rawIdxCount / 3);
+        const targetTris = Math.max(500, Math.round((triCnt / count) * budget));
+        if (triCnt <= targetTris || vCount < 4) continue;
+
+        const srcIdx = new Uint32Array(triCnt * 3);
+        if (idxAcc) {
+          for (let i = 0; i < triCnt * 3; i++) srcIdx[i] = idxAcc.getScalar(i);
+        } else {
+          for (let i = 0; i < triCnt * 3; i++) srcIdx[i] = i;
+        }
+        const posF32 = new Float32Array(vCount * 3);
+        const tmp = [0, 0, 0];
+        for (let i = 0; i < vCount; i++) {
+          pos.getElement(i, tmp);
+          posF32[i * 3] = tmp[0];
+          posF32[i * 3 + 1] = tmp[1];
+          posF32[i * 3 + 2] = tmp[2];
+        }
+
+        const uvAttr = p.getAttribute("TEXCOORD_0");
+        const colAttr = p.getAttribute("COLOR_0");
+        const normAttr = p.getAttribute("NORMAL");
+        const weights = [];
+        if (uvAttr && uvAttr.getCount() === vCount) weights.push(1.5, 1.5);
+        if (colAttr && colAttr.getCount() === vCount) weights.push(0.9, 0.9, 0.9);
+        if (normAttr && normAttr.getCount() === vCount) weights.push(0.55, 0.55, 0.55);
+
+        if (!weights.length) continue;
+        const stride = weights.length;
+        const aData = new Float32Array(vCount * stride);
+        const t2 = [0, 0];
+        const t3 = [0, 0, 0];
+        for (let i = 0; i < vCount; i++) {
+          let off = i * stride;
+          if (uvAttr && uvAttr.getCount() === vCount) {
+            uvAttr.getElement(i, t2);
+            aData[off++] = Number.isFinite(t2[0]) ? t2[0] : 0;
+            aData[off++] = Number.isFinite(t2[1]) ? t2[1] : 0;
+          }
+          if (colAttr && colAttr.getCount() === vCount) {
+            colAttr.getElement(i, t3);
+            aData[off++] = Number.isFinite(t3[0]) ? t3[0] : 0;
+            aData[off++] = Number.isFinite(t3[1]) ? t3[1] : 0;
+            aData[off++] = Number.isFinite(t3[2]) ? t3[2] : 0;
+          }
+          if (normAttr && normAttr.getCount() === vCount) {
+            normAttr.getElement(i, t3);
+            const l = Math.hypot(t3[0], t3[1], t3[2]) || 1;
+            aData[off++] = t3[0] / l;
+            aData[off++] = t3[1] / l;
+            aData[off++] = t3[2] / l;
+          }
+        }
+
+        let outIdx = null;
+        const tryPass = (err, flags) => {
+          try {
+            const [res] = MeshoptSimplifier.simplifyWithAttributes(
+              srcIdx,
+              posF32,
+              3,
+              aData,
+              stride,
+              weights,
+              null,
+              targetTris * 3,
+              err,
+              flags,
+            );
+            if (res && res.length >= 3 && res.length % 3 === 0 && res.length < srcIdx.length) {
+              if (!outIdx || res.length < outIdx.length) outIdx = res;
+            }
+          } catch {}
+        };
+        if (simpLockBorder) tryPass(simpError, ["LockBorder"]);
+        if (!outIdx || outIdx.length / 3 > targetTris * 1.2) {
+          tryPass(Math.max(simpError * 1.6, 0.015), []);
+        }
+        if (outIdx && outIdx.length / 3 < triCnt) {
+          const remap = new Int32Array(vCount).fill(-1);
+          const kept = [];
+          const newIdx = new Uint32Array(outIdx.length);
+          for (let i = 0; i < outIdx.length; i++) {
+            const ov = outIdx[i];
+            let nv = remap[ov];
+            if (nv === -1) {
+              nv = kept.length;
+              remap[ov] = nv;
+              kept.push(ov);
+            }
+            newIdx[i] = nv;
+          }
+          for (const sem of p.listSemantics()) {
+            const attr = p.getAttribute(sem);
+            if (!attr) continue;
+            const es = attr.getElementSize();
+            const sArr = attr.getArray();
+            const dArr = new sArr.constructor(kept.length * es);
+            for (let i = 0; i < kept.length; i++) {
+              const sOff = kept[i] * es;
+              const dOff = i * es;
+              for (let k = 0; k < es; k++) dArr[dOff + k] = sArr[sOff + k];
+            }
+            p.setAttribute(
+              sem,
+              doc
+                .createAccessor(attr.getName())
+                .setType(attr.getType())
+                .setNormalized(attr.getNormalized())
+                .setArray(dArr)
+                .setBuffer(buf),
+            );
+          }
+          const IdxCtor = kept.length >= 65535 ? Uint32Array : Uint16Array;
+          p.setIndices(
+            doc
+              .createAccessor()
+              .setType("SCALAR")
+              .setArray(new IdxCtor(newIdx))
+              .setBuffer(buf),
+          );
+          usedAttrSimp = true;
+        }
+      }
+    }
+    if (!usedAttrSimp) {
+      await doc.transform(
+        simplify({
+          simplifier: MeshoptSimplifier,
+          ratio: budget / count,
+          error: simpError,
+          lockBorder: simpLockBorder,
+        }),
+      );
+    }
+    await doc.transform(dedup(), prune());
   }
   if (hasUV && opts.enhanceTextures !== false && root.listTextures().length) {
-    await enhanceGlbTextures(doc);
+    // Clean subtle clarity without stamping fake Sobel craters onto faces/painted patterns
+    await enhanceGlbTextures(doc, {
+      sharpen: 0.45,
+      addNormal: Boolean(opts.addNormal),
+    });
   }
   await io.write(dst, doc);
 }
@@ -313,7 +513,7 @@ export function analyzeCharacter(doc, opts = {}) {
     cx = robustMedian(sliceCenterX, cx);
   }
 
-  // Robust cz from torso core (rejecting capes, backpacks, forward spears)
+  // Robust geometric mid-depth cz from torso core (avoids front-surface density bias from face/coat/beard!)
   const torsoZs = rawPts
     .filter(
       (p) =>
@@ -322,10 +522,10 @@ export function analyzeCharacter(doc, opts = {}) {
         (p.y - yMin) / H <= 0.74,
     )
     .map((p) => p.z);
-  let cz = findDenseMode1D(
+  let cz = midDepth1D(
     torsoZs.length >= 6 ? torsoZs : rawPts.map((p) => p.z),
-    0.1 * H,
     0,
+    0.16 * H,
   );
 
   // Second pass on core Y bounds using both cx and cz
@@ -385,27 +585,58 @@ export function analyzeCharacter(doc, opts = {}) {
   }
   const crotchY = clamp(highestGapY != null ? highestGapY + 0.025 : 0.44, 0.36, 0.51);
 
+  // Search neck indentation down to 0.64 to accurately support stylized/hatted game characters too
   let neckY = 0.805;
-  let bestNeckW = Infinity;
-  for (let y = 0.74; y <= 0.87; y += 0.015) {
-    const band = slice(y, 0.016, (p) => Math.abs(p.x) < 0.16 && Math.abs(p.z) < 0.18);
-    if (band.length >= 6) {
-      const xs = band.map((p) => p.x);
-      const span = quantile(xs, 0.9, 0.1) - quantile(xs, 0.1, -0.1);
-      if (span > 0.025 && span < bestNeckW) {
-        bestNeckW = span;
-        neckY = y;
+  let bestNeckScore = Infinity;
+  const widthAt = (y, maxX = 0.28) => {
+    const b = slice(y, 0.018, (p) => Math.abs(p.x) < maxX && Math.abs(p.z) < 0.22);
+    if (b.length < 5) return null;
+    const xs = b.map((p) => p.x);
+    return quantile(xs, 0.92, 0.1) - quantile(xs, 0.08, -0.1);
+  };
+  for (let y = 0.65; y <= 0.87; y += 0.014) {
+    const wNeck = widthAt(y, 0.19);
+    if (wNeck === null || wNeck < 0.025) continue;
+    const wBelow = widthAt(y - 0.06, 0.34);
+    const wAbove = widthAt(y + 0.06, 0.24);
+    // Genuine neck sits below head bulge and above wider shoulders; gently prefer 0.76..0.83 on neutral cylinders
+    const shoulderBonus = wBelow !== null && wBelow > wNeck * 1.15 ? -0.045 : 0.03;
+    const headBonus = wAbove !== null && wAbove > wNeck * 1.03 ? -0.02 : 0.02;
+    const prior = Math.abs(y - 0.79) * 0.12;
+    const score = wNeck + shoulderBonus + headBonus + prior;
+    if (score < bestNeckScore) {
+      bestNeckScore = score;
+      neckY = y;
+    }
+  }
+  neckY = clamp(neckY, 0.65, 0.86);
+
+  // Hats and wide collars can look like a neck. Require support on both
+  // sides of the body before placing a shoulder pivot at that height.
+  let shY = clamp(neckY - 0.05, 0.6, 0.805);
+  const supported = y => {
+    const band = slice(y, 0.017, p=>Math.abs(p.z)<0.2 && Math.abs(p.x)<0.31);
+    return [1,-1].every(side => {
+      const xs=band.map(p=>side*p.x).filter(x=>x>0);
+      return xs.length>=6 && quantile(xs,0.91,0)>0.142;
+    });
+  };
+  if (!supported(shY)) {
+    for(let step=1;step<=10;step++){
+      const y=shY-step*0.01;
+      if(y<0.6) break;
+      if(supported(y) && supported(y-0.018)) {
+        shY=Math.max(0.6,y-0.041);
+        neckY=Math.min(neckY,shY+0.065);
+        break;
       }
     }
   }
-  neckY = clamp(neckY, 0.75, 0.86);
-
-  const shY = clamp(neckY - 0.048, 0.68, 0.805);
   const hipsY = clamp(crotchY + 0.04, 0.42, 0.53);
   const hipJointY = clamp(crotchY + 0.014, 0.4, 0.51);
   const spineY = hipsY + (shY - hipsY) * 0.28;
   const chestY = hipsY + (shY - hipsY) * 0.66;
-  const headY = clamp(neckY + 0.055, shY + 0.075, 0.91);
+  const headY = clamp(neckY + 0.06, shY + 0.08, 0.91);
 
   // Torso core half-width (mid-chest/waist)
   const torsoPts = pts.filter(
@@ -434,11 +665,12 @@ export function analyzeCharacter(doc, opts = {}) {
     0.135,
   );
 
+  // Use outlier-guarded geometric mid-depth so dense front details never pull spine/shoulders forward AND backpacks stay excluded!
   const levelZ = (y, def = 0) => {
-    const zs = slice(y, 0.032, (p) => Math.abs(p.x) < 0.14 && Math.abs(p.z) < 0.24).map(
+    const zs = slice(y, 0.034, (p) => Math.abs(p.x) < 0.14 && Math.abs(p.z) < 0.24).map(
       (p) => p.z,
     );
-    return clamp(robustMedian(zs, def), -0.075, 0.075);
+    return clamp(midDepth1D(zs, def, 0.15), -0.085, 0.085);
   };
   const hipsZ = levelZ(hipsY, 0);
   const spineZ = levelZ(spineY, hipsZ);
@@ -539,14 +771,8 @@ export function analyzeCharacter(doc, opts = {}) {
         0.048,
         0.138,
       );
-    const hipZ = clamp(
-      robustMedian(
-        thighTopPts.map((p) => p.z),
-        hipsZ,
-      ),
-      hipsZ - 0.06,
-      hipsZ + 0.06,
-    );
+    const hipZ = clamp(midDepth1D(thighTopPts.map(p=>p.z), hipsZ, 0.15),
+      hipsZ - 0.032, hipsZ + 0.032);
 
     const toePts = legPool.filter(
       (p) => p.y <= 0.075 && Math.abs(p.x - footX) < 0.085,
@@ -563,7 +789,9 @@ export function analyzeCharacter(doc, opts = {}) {
     );
 
     const upLeg = V(hipX, hipJointY, hipZ);
-    const leg = V(kneeX, kneeY, kneeZ);
+    // Keep broad boot cuffs and skirt edges from forcing bowed knees.
+    const axisX = hipX + (footX-hipX) * clamp((hipJointY-kneeY)/(hipJointY-0.092),0,1);
+    const leg = V(clamp(kneeX, axisX-0.022, axisX+0.022), kneeY, kneeZ);
     const foot = V(footX, 0.092, footZ);
     const toe = V(footX, 0.042, toeZ);
     const rawLen = upLeg.distanceTo(leg) + leg.distanceTo(foot);
@@ -607,13 +835,35 @@ export function analyzeCharacter(doc, opts = {}) {
     }
   }
 
-  // 4. Per-side Arm inference with radial tracing & outlier rejection
+  // 4. Per-side Arm inference with measured shoulder Z, radial tracing & outlier rejection
   const arms = {};
+  const measuredShZs = [];
+  for (const s of [1, -1]) {
+    const shBand = slice(
+      shY,
+      0.048,
+      (p) =>
+        s * p.x >= torsoHalfW * 0.68 &&
+        s * p.x <= torsoHalfW * 1.48 &&
+        Math.abs(p.z - chestZ) < 0.24,
+    );
+    if (shBand.length >= 6) {
+      measuredShZs.push(midDepth1D(shBand.map((p) => p.z), chestZ));
+    }
+  }
+  const symShZ = measuredShZs.length
+    ? clamp(
+        measuredShZs.reduce((a, b) => a + b, 0) / measuredShZs.length,
+        chestZ - 0.055,
+        chestZ + 0.045,
+      )
+    : chestZ;
+
   for (const s of [1, -1]) {
     const sideChest = slice(
-      shY - 0.04,
-      0.045,
-      (p) => s * p.x > 0 && s * p.x < 0.22 && Math.abs(p.z - chestZ) < 0.2,
+      shY - 0.035,
+      0.048,
+      (p) => s * p.x > 0 && s * p.x < 0.24 && Math.abs(p.z - symShZ) < 0.22,
     );
     const chestSideW = clamp(
       quantile(
@@ -622,10 +872,10 @@ export function analyzeCharacter(doc, opts = {}) {
         torsoHalfW,
       ),
       0.085,
-      0.185,
+      0.195,
     );
-    const shX = s * clamp(chestSideW * 0.96, 0.098, 0.19);
-    const shPos = V(shX, shY, chestZ);
+    const shX = s * clamp(chestSideW * 0.84, 0.086, 0.18);
+    const shPos = V(shX, shY, symShZ);
 
     const legGuardX = Math.max(
       Math.abs(legs[s].leg.x),
@@ -748,6 +998,18 @@ export function analyzeCharacter(doc, opts = {}) {
     b.reach = g.reach;
   }
 
+  for (const arm of [arms[1],arms[-1]]) {
+    // On a relaxed arm the front and back of a sleeve can outvote its
+    // centre. Use the midpoint of the cross-section instead.
+    if (arm.hand.y >= arm.sh.y-0.15 || Math.abs(arm.hand.z-arm.sh.z)>0.09) continue;
+    const band = slice(arm.elbow.y,0.039,p=>Math.abs(p.x-arm.elbow.x)<0.038 &&
+      Math.abs(p.z-arm.sh.z)<0.17);
+    if(band.length>=12){
+      const zs=band.map(p=>p.z);
+      const middle=(quantile(zs,0.08)+quantile(zs,0.92))/2;
+      arm.elbow.z=clamp(middle,arm.sh.z-0.065,arm.sh.z+0.045);
+    }
+  }
   const segLen = (a) => a.sh.distanceTo(a.elbow) + a.elbow.distanceTo(a.hand);
   const armLenL = segLen(arms[1]);
   const armLenR = segLen(arms[-1]);
@@ -1002,8 +1264,18 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
     const qUpLeg = safeUnitQuat(uUpLeg, DOWN, V(0, 0, s));
     const qLeg = safeUnitQuat(uLeg, DOWN, V(0, 0, s));
     const qFoot = safeUnitQuat(uFoot, uFootRef, V(0, 1, 0));
-    const qUpArm = safeUnitQuat(uUpArm, DOWN, V(0, 0, -s));
-    const qForeArm = safeUnitQuat(uForeArm, DOWN, V(0, 0, -s));
+
+    // Damp sagittal Z noise in arm bind vectors so shoulders never hunch/shove forward in Idle/Walk/Run!
+    const dampArmDir = (u) => {
+      const deadZ = 0.26;
+      const az = Math.abs(u.z);
+      const effZ =
+        az > deadZ ? Math.sign(u.z) * clamp((az - deadZ) * 0.55, 0, 0.42) : 0;
+      const v = V(u.x, u.y, effZ);
+      return v.lengthSq() > 1e-6 ? v.normalize() : DOWN.clone();
+    };
+    const qUpArm = safeUnitQuat(dampArmDir(uUpArm), DOWN, V(0, 0, -s));
+    const qForeArm = safeUnitQuat(dampArmDir(uForeArm), DOWN, V(0, 0, -s));
 
     comp[k] = {
       qUpLeg,
@@ -1052,7 +1324,7 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
   ]) {
     clipNames.push(name);
     const anim = doc.createAnimation(name);
-    const N = 48;
+    const N = 32;
     const times = acc(
       "SCALAR",
       Float32Array.from({ length: N + 1 }, (_, i) => (i * duration) / N),
@@ -1205,6 +1477,13 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
 
         const qUpLegAnim = eQ(upLegX, 0, isDeath ? s * 0.14 * deathAmt : 0);
         const qLegAnim = eQ(legX, 0, 0);
+        if (moving || isCrouch || isHit || name==="Attack") {
+          // Ankle rotation is local to the shin. Counter the bend of the
+          // parent chain before adding toe-off and heel strike.
+          const hipPitch = (run ? 0.1 : 0) + (isCrouch ? 0.22 : 0) - 0.28 * hitAmt;
+          const pitch = moving ? -(run ? 0.25 : 0.12)*ph + (run ? 0.44 : 0.18)*lift : 0;
+          footX=pitch-upLegX-legX-hipPitch;
+        }
         const qFootAnim = eQ(footX, 0, 0);
 
         pushQ(k + "UpLeg", qUpLegAnim.clone().multiply(cm.qUpLeg));
@@ -1217,9 +1496,14 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
           cm.qLegInv.clone().multiply(qFootAnim).multiply(cm.qFoot),
         );
 
-        // Arms: canonical relaxed/swinging pose composed over bind-angle compensation
+        // Arms: canonical relaxed/swinging pose composed over damped bind-angle compensation
         const swingScale = isLocked ? 0.52 : 1.0;
-        const armOut = moving ? 0.17 : 0.21;
+        const torsoClear = clamp(
+          0.17 + Math.max(0, (analysis.torsoHalfW || 0.115) - 0.115) * 1.35,
+          0.17,
+          0.32,
+        );
+        const armOut = moving ? torsoClear * 0.92 : torsoClear + 0.03;
         let upArmX =
           (moving ? (run ? 0.76 : 0.43) * ph * swingScale : 0.025 * sn) -
           1.42 * a -
@@ -1270,6 +1554,28 @@ function buildRigAndAnimations(doc, buf, scene, analysis) {
           k + "Hand",
           cm.qForeArmInv.clone().multiply(qHandAnim).multiply(cm.qHand),
         );
+      }
+      // Measure the soles in the actual animated hierarchy. Compensate the
+      // pelvis once per frame, keeping jump/fall/death root motion intact.
+      if (!isJump && !isFall && !isDeath) {
+        const rot = n => new Quaternion().fromArray(data[n], i*4);
+        const root = rot("Hips");
+        let low = Infinity;
+        for(const k of ["Left","Right"]){
+          const hip = by[k+"UpLeg"].v, knee=by[k+"Leg"].v;
+          const ankle = by[k+"Foot"].v, toe=by[k+"ToeBase"].v;
+          const thighQ=root.clone().multiply(rot(k+"UpLeg"));
+          const shinQ=thighQ.clone().multiply(rot(k+"Leg"));
+          const footQ=shinQ.clone().multiply(rot(k+"Foot"));
+          const ankleY=by.Hips.v.y + hip.clone().sub(by.Hips.v).applyQuaternion(root).y
+            + knee.clone().sub(hip).applyQuaternion(thighQ).y
+            + ankle.clone().sub(knee).applyQuaternion(shinQ).y;
+          for(const z of [-0.035, Math.max(0.05,toe.z-ankle.z)]){
+            low=Math.min(low,ankleY + V(0,-ankle.y,z).applyQuaternion(footQ).y);
+          }
+        }
+        const flight=run ? 0.019*Math.pow(c,6) : 0;
+        trans[trans.length-2]=by.Hips.pos.y + H * (clamp(-low,-0.23,0.09)+flight);
       }
     }
 
@@ -2208,6 +2514,70 @@ export async function detachProps(src, bodyDst, propsDst, opts = {}) {
   return { ...split, warning: "" };
 }
 
+// Remove detached floor fragments and, only on explicit refit, a flat
+// one-sided extension far beyond the opposite boot. Keep the source intact.
+function trimFloorDebris(doc, prim, analysis) {
+  if (prim.getMode()!==4 || prim.listTargets().length) return 0;
+  const {cx, yMin, H, legs}=analysis, attr=prim.getAttribute("POSITION");
+  const n=attr.getCount(), index=prim.getIndices();
+  const count=index?.getCount() ?? n;
+  const vi=i=>index?index.getScalar(i):i;
+  const limit=Math.max(Math.abs(legs[1].foot.x),Math.abs(legs[-1].foot.x))+0.125;
+  const v=[];
+  let hasDebris=false;
+  for(let i=0;i<n;i++){
+    attr.getElement(i,v);
+    if(v[1]<yMin+0.08*H && Math.abs(v[0]-cx)>limit*H){hasDebris=true;break}
+  }
+  if(!hasDebris)return 0;
+  const parents=Int32Array.from({length:n},(_,i)=>i);
+  const root=i=>{while(parents[i]!==i){parents[i]=parents[parents[i]]; i=parents[i]}return i};
+  const merge=(i,j)=>{parents[root(i)]=root(j)};
+  const map=new Map(), safe=new Set();
+  for(let i=0;i<n;i++){
+    attr.getElement(i,v);
+    const key=v.map(x=>Math.round(x*100000/H)).join(",");
+    if(map.has(key))merge(i,map.get(key)); else map.set(key,i);
+  }
+  for(let i=0;i<count;i+=3){merge(vi(i),vi(i+1));merge(vi(i),vi(i+2))}
+  for(let i=0;i<n;i++){
+    attr.getElement(i,v);
+    if(v[1]>yMin+0.08*H || Math.abs(v[0]-cx)<limit*H)safe.add(root(i));
+  }
+  const feet={1:{x:[],z:[],y:[]},[-1]:{x:[],z:[],y:[]}};
+  for(let i=0;i<n;i++){
+    attr.getElement(i,v);
+    const x=(v[0]-cx)/H, y=(v[1]-yMin)/H, z=(v[2]-analysis.cz)/H;
+    const side=x<0?-1:1, f=feet[side];
+    if(y>0.09 || y< -0.06) continue;
+    f.x.push(Math.abs(x));f.z.push(z-legs[side].foot.z); f.y.push(y);
+  }
+  const cut=new Uint8Array(n);
+  for(const side of [1,-1]){
+    const f=feet[side], other=feet[-side];
+    if(Math.min(f.x.length,other.x.length)<25) continue;
+    const end=quantile(other.x,0.99);
+    if(quantile(f.x,0.96)<end+0.12 || quantile(f.y,0.1)>quantile(other.y,0.1)-0.012)continue;
+    const width=Math.max(end+0.018,Math.abs(legs[side].foot.x)+0.087);
+    const front=Math.max(0.135,quantile(other.z,0.99)+0.021);
+    const back=Math.min(-0.088,quantile(other.z,0.01)-0.02);
+    for(let i=0;i<n;i++){
+      attr.getElement(i,v);
+      const x=side*(v[0]-cx)/H, z=(v[2]-analysis.cz)/H-legs[side].foot.z;
+      if(x>0 && v[1]<yMin+H*0.075 && (x>width || z>front || z<back))cut[i]=1;
+    }
+  }
+  const keep=[],removed=[];
+  for(let i=0;i<count;i+=3){
+    const a=vi(i),b=vi(i+1),c=vi(i+2);
+    (safe.has(root(a)) && !cut[a] && !cut[b] && !cut[c] ? keep : removed).push(i/3);
+  }
+  if(!removed.length || keep.length<count*0.18) return 0;
+  const capped=capCutBoundaries(doc,prim,keep,removed);
+  for(let i=0;i<capped;i++)keep.push(count/3+i);
+  compactPrimitiveByTris(doc,prim,keep);
+  return removed.length;
+}
 export async function rig(src, dst, opts = {}) {
   const d = await readDoc(src);
   const r = d.getRoot();
@@ -2287,6 +2657,13 @@ export async function rig(src, dst, opts = {}) {
   const { node, primaryMesh } = bakeSingleMeshNode(d);
 
   const ps = primaryMesh.listPrimitives();
+  let floorTriangles=0;
+  if (opts.trimFloor && propMode==="none")
+    for (const prim of ps) floorTriangles+=trimFloorDebris(d,prim,analysis);
+  if(floorTriangles){
+    const fitted=analyzeCharacter(d,lockOpts);
+    if(fitted.reliable)analysis=fitted;
+  }
   const { skin, bones, by, clipNames, acc } = buildRigAndAnimations(
     d,
     buf,
@@ -2442,7 +2819,7 @@ export async function rig(src, dst, opts = {}) {
     const posArr = posAttr.getArray();
     const len = posAttr.getCount();
     const jointsArr = new Uint8Array(len * 4);
-    const weightsArr = new Float32Array(len * 4);
+    const weightsArr = new Uint8Array(len * 4);
     const invH = 1 / H;
 
     for (let i = 0; i < len; i++) {
@@ -2456,7 +2833,7 @@ export async function rig(src, dst, opts = {}) {
         pt.set(px, py, pz);
         if (isLockedPropPoint(pt)) {
           jointsArr[i * 4] = lockHandIdx;
-          weightsArr[i * 4] = 1;
+          weightsArr[i * 4] = 255;
           propLockedVertices++;
           continue;
         }
@@ -2541,13 +2918,14 @@ export async function rig(src, dst, opts = {}) {
       }
 
       if (j0 === -1) {
-        const handNode = by[(px >= 0 ? "Left" : "Right") + "Hand"];
-        jointsArr[i * 4] = handNode.i;
-        weightsArr[i * 4] = 1;
+        // Low outliers (loose floor details, long boots) must never follow a hand.
+        const nearest = y < crotchY ? "Foot" : "Hand";
+        jointsArr[i * 4] = by[(px >= 0 ? "Left" : "Right") + nearest].i;
+        weightsArr[i * 4] = 255;
         continue;
       }
 
-      const smooth = y > 0.5 && ax > 0.075 ? 0.00185 : 0.0008;
+      const smooth = y > 0.5 && ax > 0.075 ? 0.0022 : 0.00085;
       const invSmooth = 1 / smooth;
       const base = i * 4;
       let w0 = 1;
@@ -2557,20 +2935,31 @@ export async function rig(src, dst, opts = {}) {
       if (w1 < 1e-6) w1 = 0;
       if (w2 < 1e-6) w2 = 0;
       if (w3 < 1e-6) w3 = 0;
-      const invSum = 1 / (w0 + w1 + w2 + w3 || 1);
-      weightsArr[base] = w0 * invSum;
-      weightsArr[base + 1] = w1 * invSum;
-      weightsArr[base + 2] = w2 * invSum;
-      weightsArr[base + 3] = w3 * invSum;
-      jointsArr[base] = weightsArr[base] ? j0 : 0;
-      jointsArr[base + 1] = weightsArr[base + 1] ? j1 : 0;
-      jointsArr[base + 2] = weightsArr[base + 2] ? j2 : 0;
-      jointsArr[base + 3] = weightsArr[base + 3] ? j3 : 0;
+      const invSum = 255 / (w0 + w1 + w2 + w3 || 1);
+      let q0 = Math.round(w0 * invSum);
+      let q1 = Math.round(w1 * invSum);
+      let q2 = Math.round(w2 * invSum);
+      let q3 = Math.round(w3 * invSum);
+      const sumQ = q0 + q1 + q2 + q3;
+      if (sumQ !== 255) q0 = Math.max(0, Math.min(255, q0 + (255 - sumQ)));
+      weightsArr[base] = q0;
+      weightsArr[base + 1] = q1;
+      weightsArr[base + 2] = q2;
+      weightsArr[base + 3] = q3;
+      jointsArr[base] = q0 ? j0 : 0;
+      jointsArr[base + 1] = q1 ? j1 : 0;
+      jointsArr[base + 2] = q2 ? j2 : 0;
+      jointsArr[base + 3] = q3 ? j3 : 0;
     }
 
     p.setAttribute("JOINTS_0", acc("VEC4", jointsArr)).setAttribute(
       "WEIGHTS_0",
-      acc("VEC4", weightsArr),
+      d
+        .createAccessor()
+        .setType("VEC4")
+        .setNormalized(true)
+        .setArray(weightsArr)
+        .setBuffer(buf),
     );
   }
 
@@ -2591,6 +2980,7 @@ export async function rig(src, dst, opts = {}) {
     jointCount: bones.length,
     clipNames,
     propLockedVertices,
+    floorTriangles,
     propTriangles,
     propsWritten,
     skeletonWritten,

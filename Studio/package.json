@@ -1,4 +1,5 @@
 {
+  "type": "module",
   "dependencies": {
     "@gltf-transform/core": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
@@ -12,7 +13,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "test": "node --test test.mjs game.test.mjs",
+    "test": "node --test test.mjs game.test.mjs upgrades.test.mjs",
     "start": "node server.mjs"
   }
 }
